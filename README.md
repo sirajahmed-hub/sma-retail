@@ -1,0 +1,418 @@
+# SMA Retail
+
+A shop management system: selling, inventory, clients, suppliers, orders, invoices, offers, light finance, reports and RFID.
+The office and the till are one web app. The till keeps selling without a connection and sends its sales when the connection returns.
+
+It is a browser-based rebuild of Retail Plus for Windows 2.5, with bulk RFID reading added. [RETAIL-PLUS-PARITY.md](RETAIL-PLUS-PARITY.md) lists what it has from Retail Plus and what is still missing.
+
+- [The database](#the-database)
+- [Try the demo](#try-the-demo)
+- [Set up a real shop](#set-up-a-real-shop)
+- [Put it on a server](#put-it-on-a-server)
+- [Finding an item](#finding-an-item)
+- [Checking stock](#checking-stock)
+- [Adding stock](#adding-stock)
+- [Importing items from Excel](#importing-items-from-excel)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [RFID](#rfid)
+- [Backups](#backups)
+- [Restoring a backup](#restoring-a-backup)
+- [Locked out](#locked-out)
+- [Security](#security)
+- [For developers](#for-developers)
+
+## The database
+
+The data is in SQL Server, version 2016 or later. The free SQL Server Express is enough: each database can hold up to 10 GB.
+
+1. Install [SQL Server Express](https://www.microsoft.com/sql-server/sql-server-downloads) on the same computer, with the instance name `SQLEXPRESS` that it suggests.
+2. Nothing else is needed. The program makes its database, `SmaRetail`, the first time it starts, as the Windows user who runs it.
+
+On a computer with little free memory, SQL Server gives its memory back to Windows and can then stop for several seconds while it asks for it again. Give it a fixed share, in SQL Server Management Studio:
+
+```sql
+EXEC sp_configure 'show advanced options', 1; RECONFIGURE;
+EXEC sp_configure 'min server memory (MB)', 512;
+EXEC sp_configure 'max server memory (MB)', 1024; RECONFIGURE;
+```
+
+The connection is in `server/appsettings.json`, under `ConnectionStrings`, `SmaRetail`. It signs in with Windows, so there is no password in the file. To look at the data, use SQL Server Management Studio and connect to `.\SQLEXPRESS`. Change data through the app only.
+
+**Moving from the older version**, which kept its data in the file `smaretail.db`: stop the server, and run this once before starting the new one. It copies every row, compares them, and only reads the old file.
+
+```powershell
+cd tools/move-from-sqlite
+dotnet run -c Release -- "..\..\server\shop-data\smaretail.db" "Server=.\SQLEXPRESS;Database=SmaRetail;Integrated Security=true;Encrypt=true;TrustServerCertificate=true"
+```
+
+## Try the demo
+
+You need the .NET 10 SDK and SQL Server Express (see [The database](#the-database)).
+
+```powershell
+cd server
+dotnet run -- --demo
+```
+
+Open <http://localhost:5280>. The first start takes about a minute, because it makes four weeks of sales for two stores.
+
+The sign-ins are in `server/shop-data/demo-logins.txt`. They are random and different each time a demo is made. The till is at <http://localhost:5280/till> and asks for a set-up code from the same file. Each code works once.
+
+To start again, stop the server, delete `server/shop-data`, and delete the database `SmaRetail` in SQL Server Management Studio. Or start it with another database: `dotnet run -- --Database SmaRetailDemo2 --demo`.
+
+**One browser holds one sign-in.** Signing in at the till signs the office out in that browser. To use both on one computer, use two browsers or a private window.
+
+**Trying every till in one browser:** sign in to the office as the admin, open Admin, Tills, press **Use in this browser** and choose the tills. From then on the till page asks **Which till are you opening?** Pick one and sign in as someone from that store. **Change till** on the sign-in page goes back to the list. A till is only ever one device, so a till you take over this way stops on the device that had it.
+
+## Set up a real shop
+
+1. Start the server without `--demo`, with no `shop-data` folder and no `SmaRetail` database yet.
+2. The server prints a setup code and also writes it to `shop-data/setup-code.txt`. Open the page and type it. This stops anyone else from claiming a new shop.
+3. Enter the shop, the first store with its time zone, the sales tax rate, and the admin's account. Type 0 if you do not charge tax. Nothing can be sold without a rate.
+4. The admin turns on two-step sign-in with an authenticator app. Keep the recovery codes away from the computer.
+5. The home page lists what is left: products, stock, staff and a till.
+
+**Adding a till:** in the office open Admin, Tills, and make a till. On the selling computer open `/till` and type the code. That browser remembers its till, and shows its name and store on the sign-in page, at the top of the screen and in the tab's title. In Chrome or Edge, install the page as an app so it opens in its own window.
+
+## Put it on a server
+
+```powershell
+cd server
+dotnet publish -c Release -o C:\SmaRetailV2
+```
+
+Edit `appsettings.json` in that folder:
+
+| Setting | Meaning |
+|---|---|
+| `AllowedHosts` | The address people use, such as `shop.example.com`. Any other name is refused. Separate several with `;`. |
+| `ConnectionStrings:SmaRetail` | Where the SQL Server is. See [The database](#the-database). |
+| `Database` | Another name for the database, if not the one in the connection. |
+| `DataDir` | Where the keys and backups are kept. The default is `shop-data` beside the program. |
+| `Urls` | The address the program listens on. The default is `http://localhost:5280`. IIS ignores it. |
+| `SignInsPerMinute` | Sign-in tries allowed each minute from one address. The default is 20. |
+
+The program refuses plain HTTP from any other computer, and there is no setting to turn that off. Something in front of it must provide HTTPS.
+
+**With IIS:** install the .NET 10 Hosting Bundle, create a site that points to the folder, and add an HTTPS binding with a certificate. Use one worker process. Give the application pool's account permission to change the data folder, and to use the database: in SQL Server Management Studio make an empty database `SmaRetail`, add a login for `IIS APPPOOL\<the pool's name>`, and make it `db_owner` of that database. In the pool's advanced settings, set the start mode to AlwaysRunning and the idle time-out to 0, or the daily backup will not run while the site sleeps.
+
+**With Caddy on the same computer:** Caddy gets the certificate by itself. Keep the program running as a service.
+
+```
+shop.example.com {
+    reverse_proxy localhost:5280
+}
+```
+
+The proxy must be on the same computer as the program. Otherwise the program does not trust what it says about HTTPS.
+
+SQL Server can be on another computer. Then `Server=` in the connection is that computer's name, its certificate should be a real one (remove `TrustServerCertificate=true`), and the backup folder must be one that both computers can write to.
+
+## Your own account
+
+Everyone can change their own name, phone, PIN and password.
+
+- **At the till:** press your name at the top right. **Log out**, beside it, is also the F12 key. If a shift is open or a sale is not finished, it tells you first. An unfinished sale stays on the till. After five minutes with nobody there, the till logs out by itself.
+- **In the office:** press your name at the bottom left.
+
+Changing a PIN or password needs the old one and a connection. Your user name, staff number, role and store are changed by whoever manages staff, in Admin, Staff. A forgotten PIN or password is reset there too.
+
+Each person signs in only at tills of their own store. Admins, who have no single store, can use any till.
+
+## Stores
+
+**Add a store** is at the top of every office page, for people who may change settings and work across all stores. Then add its till in Admin, Tills, and its staff in Admin, Staff.
+
+## The windows
+
+Inventory, Clients, Suppliers, Orders and Invoices work like the windows of Retail Plus. Each has a row of tools at the top and a **Browse** tab with every record.
+
+- Click a heading to sort by it. Type in **Look For**, and choose with **Find By** what to look in.
+- Tick the box in front of a row to select it. Labels, price changes and printing can use only the ticked rows. The **Select** button ticks everything found, or takes all ticks off.
+- Enter or a double-click opens the record in the other tabs. Change it there and press **Save**.
+- **Split** shows the list twice, to look at two places in it.
+- **Del** switches a record off. It stays on record and can be put back.
+
+**New** in Inventory opens New Item Entry. Four fields are enough: SKU, description, price and how many are in stock. It needs the right to change products, because it sets a price. The **EPC** tab shows every single piece of an item with its own EPC.
+
+**Delete** in Invoices takes the marked invoice, or all ticked ones, off the list. The goods go back into stock and the client no longer owes the money. If something was paid on it, refund that first. The record stays in the database: press **Select**, then "Show only deleted". It needs the right to void.
+
+**Stock** shows how many are left in each store, and has counts, transfers, RFID and old and new stock. Every long list in the office comes in pages of 10, with the count and the page numbers below. Only documents, such as a receipt, an invoice or an order sheet, show all their lines. A printed report is always complete.
+
+**Figures update by themselves.** Home, Inventory, Check stock, Stock, Sales and Invoices follow every sale and every change to the stock within about three seconds, without reloading the page. A page in a hidden tab catches up when it is looked at. This does not count as someone being at work: the office still signs out after 30 minutes without use.
+
+**Notices**, the bell at the top of every office page, lists what needs someone now:
+
+| Notice | When |
+|---|---|
+| Not paid | An item went past a door reader without being paid. It also sounds the alarm. |
+| None left, Critical, Low | Nothing left, fewer than 3, fewer than 10. An item with its own reorder level is also low at that level. |
+| Too much | More than 500 in one store. |
+| Expired, Expires soon | Past the date, or within 30 days of it. |
+| Older left behind | Newer pieces were sold while older ones stayed on the shelf. |
+
+The three numbers are in Admin, Settings. A new notice is also said in a message on the screen. Each person sees only what their role may see.
+
+**Margin** is what is left of a price after the tax inside it and the cost. A price of 220 with 18% tax is 186.44 without it; at a cost of 180 the margin is 3.45%, as in the profit reports. **Set by margin** and **Suggest A Price** work out a price that leaves that margin after the tax. A margin below zero is shown in red.
+
+## Finding an item
+
+Every item has three codes:
+
+| Code | What it is |
+|---|---|
+| **SKU** | The shop's own code for the item, such as `DWN-NUG-270`. Each size or colour has its own. Retail Plus calls it the stock code. |
+| **Barcode** | What the scanner reads. Without one, the SKU is printed as the barcode. |
+| **EPC** | One for every single piece, for the RFID reader. |
+
+Lists of items have a **Find by** choice: SKU, Barcode, Description, Dept, Supplier or EPC. Part of a word or number is enough. EPC also finds serial numbers.
+
+The till shows no display of items. Type a name and press Enter, or press F2, for the **Find Item** window. **Find By** there chooses what to look in, and sorts the list by it.
+
+**Find Client** (F5, then F2) lists every client with all columns, and shows everything about the marked one beside the list. F5 to F9 choose what to search in: Name, Company, Cust No., Phone or Email. F10 is Edit, F2 History, F3 New.
+
+**Item detail** shows the EPC of the piece on the line. When no tag was read, that is the next EPC in stock, which the sale then takes.
+
+**New version:** F5 is the Clients key at the till, so it does not reload the page. When the server has a new version, an **Update** button appears at the top of the till and in the office menu. Ctrl+F5 reloads too.
+
+The **SKU** box at the till takes every code: SKU, barcode (Code 39, Code 128, EAN, UPC), scale label, serial number and EPC. Type `3*` before a code for three of them.
+
+**Scale labels** are the 12 or 13 digit barcodes a shop scale prints, starting with 2. The five digits after the 2 are the SKU, so give the item a five-digit SKU and tick "Sold by weight or length". The till charges the price on the label and works out the weight. Admin, Settings has a switch for scales that print whole rupees.
+
+## Checking stock
+
+Open Inventory and press **Check stock**. Scan or type a SKU, a barcode or an EPC. The window shows how many pieces were added, how many were sold, and how many are left, in each store. It stays ready for the next scan. Part of a code or a name works too.
+
+- **Sold** leaves out what was returned and sales that were voided.
+- **Taken out** is everything else that left: damage, counts, and what was sent to another store.
+- An EPC also tells about that one piece: in stock, sold, or missing.
+
+The list in Inventory has the same figures in its columns **Sold** and **In Stock**.
+
+## Adding stock
+
+The stock keeper does this, and so can a manager or an admin. A cashier cannot.
+
+| The items | Where |
+|---|---|
+| Came on a supplier order | Orders, choose the order, **Post Shipment** |
+| Came without an order, and you know how many | Stock, **Add stock**, or Inventory, Detail, **Add stock** |
+| Came without an order, and the tags should be counted | Stock, **Add stock with tags** |
+| Are in stock already, without EPCs | Inventory, EPC, **Give EPCs** |
+
+Type 50 and the window shows 50 lines, each with its own EPC. The grey EPCs are given by the system. If a piece already has a tag, read it and its EPC takes the next line. Up to 2,000 pieces can be given EPCs at a time. Untick "Give each piece its own EPC" for things that do not need one.
+
+Items that have serial numbers need one for each piece. Type the first and press **Number the rest in order** if they follow on.
+
+Products with an expiry date always go through a supplier order, so the date is recorded.
+
+### Importing items from Excel
+
+In Inventory, press **Import**. Choose a CSV file, and the pictures of the items if you have them. A picture is matched by its name: `DWN-NUG-270.jpg` belongs to the SKU `DWN-NUG-270`. The window shows what it found and what is wrong before anything is saved.
+
+Only **Description** and **Price** are needed. The other columns are SKU, Barcode, Department, Category, Size, Unit, Cost, Stock, Reorder point, Supplier, Tax, Location and Picture. Lines with the same description and different sizes become one item. A department that does not exist yet is made. An item whose SKU or barcode exists already is left as it is.
+
+`sample-items` holds examples. `10-new-items.csv` has 10 items that are not in the demo yet, to try the import with. The other example is `30-items.csv`, 30 items with 20 of each in stock, and a picture for each. `600-epcs.csv` lists the EPC that each of those 600 pieces got in the demo. They are real products sold in Pakistan, with the barcodes of the real packs and real photos on plain white. `PICTURE-CREDITS.md` says who took each photo; it must stay with the pictures. The prices are estimates.
+
+### From an EPC to a tag
+
+An EPC given by the system is only a number until it is on a tag. **Download the list**, shown after saving and in Stock, RFID, EPC list, gives a file for a label printer or the handheld's tag-writing app. If a piece already has a tag, open its line in the EPC list and read that tag: its EPC takes the place of the given one. The list marks those that are "Not on a tag yet".
+
+## Keyboard shortcuts
+
+| Key | Office | Till |
+|---|---|---|
+| F2 | Search on this page (so does /) | Find Item |
+| F3 | | Credits: discount, coupon, return, offers |
+| F4 | | Pay |
+| F5 | | Clients: find, new, edit, ship to, history. |
+| F6 | | Delete the chosen line |
+| F9 | | Save the sale for later, or recall one |
+| F10 | | Drawer: open shift, cash in or out, close shift |
+| F11 | | Special: item detail, void, recall, receipts, orders, taxes, RFID, staff |
+| F12 | | Log out, or back from a row of keys |
+| Up and down | Choose a row | Choose a line |
+| Alt and < or > | Tab before, next tab | |
+| Alt and 1 to 9 | Pages in the menu, from the top | |
+| ? | Show the list | |
+
+The same keys are buttons along the bottom of the till.
+
+## RFID
+
+Pieces get an EPC when stock is added (see [Adding stock](#adding-stock)). For tags that are already on the items, there are three ways. Read one product at a time, with other untagged stock out of reach: a handheld can read many tags at once, and each new tag goes to the product on the screen.
+
+| The items | Where |
+|---|---|
+| Are new, and did not come on an order in the system | Stock, **Add stock with tags**, or Add stock, then **Read the tags**. Each new tag adds one to stock. |
+| Are arriving on a supplier order | Orders, choose the order, **Post Shipment**, then the EPC button on the line, and choose **The company tag on it**. |
+| Are already in the stock figure | Stock, RFID, **Link tags to stock you have**. The figure does not change. To have the system give the EPCs instead, press **Give EPCs** on the overview. |
+
+**Tags from the company.** When the company has already put tags on the stock, each piece keeps the EPC that is on it and the system makes no new one. The tags can come from a handheld (the Chainway C72 or any other), from an attached reader, or from a file of EPCs saved on the handheld. Type the expiry date and batch first; every piece read after that gets them. With "How many came?" filled in, the window says how many are not read yet.
+
+**Reading range.** An attached D2184 can be set to Near, Medium or Far (20, 26 or 33 dBm) right where the tags are read, so it does not also read the boxes behind. The range of a handheld is set on the handheld.
+
+**Checking the SKU.** Many makers write the barcode number of the item into the tag. If it is the number of another item here, the tag is refused and the window names that item. **Check tags** in Stock, RFID reads any tags and shows the SKU, flag and expiry date of each, and says which ones are not the item you expect.
+
+### Flags
+
+Every piece has a flag, in the `Flag` column of the `RfidTags` table and in Stock, RFID.
+
+| Flag | Means | Set by |
+|---|---|---|
+| 1 | On the shelf | Adding the stock, a shelf reader that sees it again, taking it out of the cart |
+| 0 | Picked by a customer | A shelf reader that no longer sees it, a trolley reader, the till when it is read into the cart |
+| 2 | Sold and paid, with a receipt | The sale |
+
+A piece with flag 1 or 0 that passes a **door** reader is not paid for. The alarm then sounds in the office and at every till of that store, a lamp or siren on the reader's output goes on for 10 seconds, and the item is kept in Door alarms until someone marks it as checked. A piece that was sold by SKU or barcode within the last hour, so that nobody read its EPC, goes out without an alarm, and the door then knows which piece it was.
+
+What customers put back somewhere else keeps flag 0. At the end of the day, open the flag 0 list and press **All are back on the shelf**.
+
+### Old and new stock (FIFO)
+
+Stock, **Old and new stock** shows for each item which pieces came in when, when they expire, how many of each were sold and how many are left. If newer pieces were sold while older ones stayed, it says to bring the older ones to the front. Press a line to see their EPCs, to find them with a handheld. **Print for the staff** prints the whole list. It is exact for pieces that were read at the till or the door. For pieces sold by barcode only, the oldest are taken as sold.
+
+From then on:
+
+- items on a counter reader go into the cart
+- a sold tag cannot be sold twice
+- a return puts the tag back in stock
+- counts and transfers can be done by reading tags
+- a door reader sounds the alarm when an unpaid item passes it
+- a piece past its expiry date is refused at the till
+
+### Handheld readers
+
+Use the reader's keyboard mode (on Chainway devices, the Keyboard Emulator app). Set it to send the EPC in hexadecimal followed by Enter. It then types into the till, the counts and the link screen like a barcode scanner.
+
+A handheld such as the C72 is an Android device, and it types into the page open on its own screen. It must open this system in its own browser, so the system has to be on an HTTPS address the handheld can reach. See [Put it on a server](#put-it-on-a-server).
+
+### The D2184 and D2184B
+
+The server connects to these readers by itself. Nothing has to be installed, and the reader's own demo program must be closed, because a reader talks to one program at a time.
+
+1. Connect the antennas first, then the power.
+2. Connect the reader to the server's computer or network:
+   - **Network cable:** a new reader has the address `192.168.0.178`, port `4001`. The computer must have an address that also starts with `192.168.0`, or the reader's address must be changed to fit your network with the program that came with it.
+   - **Serial cable:** see in Device Manager, under Ports, which COM port it is.
+3. In Stock, RFID, Readers, press **Add a reader**. Choose the cable, the address, the antennas in use, and what the reader is for.
+4. Press **Test the connection**. It says which antennas are connected and how many tags are in front of them.
+5. Save. The list shows **Connected**, or what is wrong.
+
+What a reader is for:
+
+- **At a till:** its tags go into the cart.
+- **Counting and adding stock:** its tags go to the stock pages.
+- **On a shelf:** a piece it has not seen for 20 seconds gets flag 0, and flag 1 again when it is back. This needs a D2184.
+- **On a trolley:** what it reads gets flag 0.
+- **At the door:** an unpaid piece starts the alarm. A siren or lamp can be wired to output 3 or 4 of the reader through a relay.
+
+An unplugged reader is tried again until it answers.
+
+The connection follows the maker's protocol document, version 3.1. It was tested against a program that answers the way that document says, not yet against a real reader.
+
+### Other fixed readers
+
+Add the reader in Stock, RFID, Readers, and choose "Another reader that sends by itself". Its key is shown once. The reader, or a small program beside it, sends what it reads:
+
+```
+POST /api/rfid/reads
+X-Reader-Key: <the key>
+Content-Type: application/json
+
+{ "reads": [ { "epc": "E28011700000020A1B2C3D4E", "rssi": -52 } ] }
+```
+
+Readers that only offer an Android SDK, such as Chainway's fixed readers, need a small Android app that forwards their reads to this address. That app is not part of this project.
+
+### Trying it without a reader
+
+This needs Node.
+
+**A pretend D2184:** it answers like the reader does, with the EPCs you give it in front of its first antenna. Add a reader in the office with the address `127.0.0.1:4001`. Type an EPC and Enter to lay a tag down or take it away again.
+
+```powershell
+node tools/d2184-sim.mjs 534D41000000310000000001
+```
+
+**A reader that sends by itself:**
+
+```powershell
+$env:RFID_READER_KEY = '<the key>'
+node tools/rfid-sim.mjs --every 1 E28011700000020A1B2C3D4E
+```
+
+## Backups
+
+SQL Server makes a backup every day, and it is checked after it is written. The office shows them in Admin, Backups, and can make one at any time.
+
+**They are on the same computer as the shop's data.** Copy `shop-data/backups` to another disk or computer regularly. A backup holds customer names and sales, so keep the copies private.
+
+## Restoring a backup
+
+1. Stop the server. With IIS, stop the application pool.
+2. In the program's folder, run:
+
+   ```powershell
+   .\SmaRetail.Server.exe --restore C:\path\to\smaretail-20261219-084209.bak
+   ```
+
+   From the source folder instead: `cd server`, then `dotnet run -- --restore C:\path\to\the-backup.bak`
+3. Start the server.
+
+The database that was there is kept in SQL Server, as `SmaRetail before` and the time. Sales made after the backup are only in there. Delete it when you no longer need it.
+
+This needs a Windows user who may make databases in SQL Server. The person who installed it may.
+
+**On a different computer**, two-step sign-in no longer accepts the phone's codes, because the keys are tied to the old computer. Recovery codes still work. To link the phones again:
+
+1. Run the [rescue command](#locked-out) for the admin, sign in, and set up two-step sign-in again.
+2. For anyone else who uses it, open Admin, Staff, choose the person, and press "Reset two-step sign-in". They set it up again when they sign in.
+
+## Locked out
+
+If nobody can sign in, run this on the server's own computer, with the server stopped:
+
+```powershell
+.\SmaRetail.Server.exe --rescue admin
+```
+
+Use the person's user name in place of `admin`. It prints a one-time password. The person signs in with it, chooses a new password, and sets up two-step sign-in again if their role needs it. The audit log records it.
+
+## Security
+
+- **Sign-in:** passwords and PINs are stored as slow salted hashes. Wrong tries lock the account. Roles that can change important things must use two-step sign-in.
+- **Permissions:** every address is refused unless a rule allows it, and the server checks each one. Staff limited to a store cannot see another store.
+- **Approvals:** discounts, price changes, returns, voids and cash taken from the drawer need a supervisor's PIN.
+- **Records:** the database itself refuses to change or delete sales, payments, closed shifts and stock history. Mistakes are corrected with a new entry.
+- **Audit log:** each entry is chained to the one before, so a changed or missing entry shows. Check it in Admin, Audit log.
+- **Offline sales:** the server works out every sale again when it arrives. Anything unusual is marked for review: a window lists those sales when someone who may review sales opens the Sales page.
+- **Drawer counts:** the cashier counts without being told the expected amount.
+
+What is left to you: full-disk encryption on the server and till computers, Windows updates, copying backups elsewhere, and giving each person their own sign-in.
+
+## For developers
+
+| Folder | What is in it |
+|---|---|
+| `server` | ASP.NET Core 10, EF Core, SQL Server. The built pages are in `server/wwwroot`. |
+| `web` | Next.js, React and TypeScript. `src/app` holds the addresses, `src/till` the till, `src/office` the office. |
+| `shared` | Price examples that both the server and the till must work out the same way. |
+| `tests` | Server tests. The web tests are in `web/tests`. |
+| `tools` | The RFID reader simulator, the program that makes the sample items, and the one that moves data from the older version. |
+| `sample-items` | 30 items to import, with pictures. |
+
+Money is stored as whole paisa, quantities as thousandths, percentages as hundredths of a percent, and times as UTC.
+
+```powershell
+cd web; npm install; npm run build    # rebuild the pages after changing them
+cd web; npm run dev                   # pages that change while you edit, on port 5282, with the server running
+cd web; npm test                      # web tests
+cd tests; dotnet test                 # server tests, about 3 minutes. They make and delete their own databases on .\SQLEXPRESS
+```
+
+Stop the server before building it again, because Windows locks a running program.
+
+**Pages:** Next.js builds them as plain files, and the ASP.NET Core server sends them. Nothing but the server has to run in the shop. The build moves the small scripts Next.js writes inside its pages into files, so the server can keep refusing any script that is not a file of its own.
+
+**Database:** SQL Server 2016 or later, at compatibility level 130, so nothing newer is ever asked of it. All changes go through EF Core. The rules that make records permanent are triggers in the migration, so they hold for every program that opens the database. Changes take turns through one lock (`sp_getapplock`), and reading never waits for them. The tests use another server when `SMA_TEST_SQL` holds a connection to it.

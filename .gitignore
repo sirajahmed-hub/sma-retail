@@ -1,0 +1,12 @@
+bin/
+obj/
+node_modules/
+shop-data/
+server/wwwroot/
+*.log
+*.pfx
+.env*
+.next/
+web/out/
+next-env.d.ts
+*.tsbuildinfo

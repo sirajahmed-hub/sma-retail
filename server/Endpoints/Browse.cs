@@ -1,0 +1,286 @@
+using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using SmaRetail.Data;
+using SmaRetail.Security;
+using SmaRetail.Services;
+
+namespace SmaRetail.Endpoints;
+
+/// <param name="Kind">items, clients, suppliers or invoices.</param>
+/// <param name="Ids">These ones. Without it, everything that <paramref name="Q"/> and <paramref name="By"/> find.</param>
+public record FlagBody(string Kind, bool On, Guid[]? Ids = null, string? Q = null, string? By = null);
+public record ActiveBody(bool Active);
+
+/// <summary>The Browse tabs of the Inventory, Clients and Suppliers windows: every column, any order, and the tick in front of each row.</summary>
+public static class BrowseEndpoints
+{
+    /// <summary>In the order asked for. Equal rows are kept apart by their id, so no row shows on two pages.</summary>
+    public static IQueryable<T> Sort<T>(this IQueryable<T> rows, Expression<Func<T, object?>> by, bool? desc) where T : Entity =>
+        (desc == true ? rows.OrderByDescending(by) : rows.OrderBy(by)).ThenBy(x => x.Id);
+
+    private sealed record Moves(Guid Item, Guid Store, long Added, long Sold, long TakenOut);
+
+    /// <summary>What went in and out for each item and store. Returns and voided sales are taken off what was sold, so added - taken out - sold = left.</summary>
+    private static async Task<List<Moves>> Moved(IQueryable<StockMove> rows) =>
+        [.. (await rows.GroupBy(m => new { m.VariantId, m.StoreId, Sale = m.Kind == "sale" || m.Kind == "return" || m.Kind == "void" })
+            .Select(g => new { g.Key.VariantId, g.Key.StoreId, g.Key.Sale, In = g.Sum(m => m.Qty > 0 ? m.Qty : 0), Out = g.Sum(m => m.Qty < 0 ? -m.Qty : 0) }).ToListAsync())
+            .GroupBy(m => (m.VariantId, m.StoreId)).Select(g => new Moves(g.Key.VariantId, g.Key.StoreId, g.Where(m => !m.Sale).Sum(m => m.In), g.Where(m => m.Sale).Sum(m => m.Out - m.In), g.Where(m => !m.Sale).Sum(m => m.Out)))];
+
+    public static void Map(RouteGroupBuilder api)
+    {
+        // "Has anything changed?" Open pages ask this every few seconds, so it reads nothing from the tables. As text, because it is too long for a number in a browser.
+        api.MapGet("/live", (Versions versions) => new { Version = versions.Live.ToString() }).Needs();
+
+        string[] viewers = [Perm.Products, Perm.Stock, Perm.Purchasing, Perm.Rfid, Perm.Reports];
+
+        api.MapGet("/inventory", async (string? q, string? by, string? show, Guid? storeId, Guid? categoryId, string? sort, bool? desc, int? skip, int? take, Db db, Current me, TimeProvider clock, SettingsStore settings) =>
+        {
+            var store = me.StoreFilter(storeId);
+            var seesCost = me.Can(Perm.Cost);
+            var query = db.Variants.AsNoTracking().Matching(db, q, by).Where(v => show == "off" ? !v.Active || !v.Product!.Active : v.Active && v.Product!.Active);
+            if (categoryId is { } dept) query = query.Where(v => v.Product!.CategoryId == dept);
+            if (show == "flagged") query = query.Where(v => v.Flagged);
+            if (show is "low" or "out") query = query.Where(v => v.Product!.Kind == "standard");
+            if (show == "low")
+            {
+                var low = (await settings.Limits()).Low;
+                query = query.Where(v => (v.ReorderPoint > 0 && db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= v.ReorderPoint)
+                    || db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand < low));
+            }
+            if (show == "out") query = query.Where(v => db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= 0);
+            Expression<Func<Variant, object?>> order = sort switch
+            {
+                "code" => v => v.Sku,
+                "dept" => v => db.Categories.Where(c => c.Id == v.Product!.CategoryId).Select(c => c.Name).FirstOrDefault(),
+                "supplier" => v => db.Suppliers.Where(s => s.Id == v.Product!.SupplierId).Select(s => s.Name).FirstOrDefault(),
+                "category" => v => v.Product!.SubCategory,
+                "size" => v => v.Label,
+                "stock" => v => db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand),
+                "price" => v => v.Price,
+                "cost" when seesCost => v => v.Cost,
+                "barcode" => v => v.Barcode,
+                "bin" => v => v.Bin,
+                "updated" => v => v.UpdatedAt,
+                _ => v => v.Product!.Name,
+            };
+            var first = desc == true ? query.OrderByDescending(order) : query.OrderBy(order);
+            var total = await query.CountAsync();
+            var rows = await first.ThenBy(v => v.Product!.Name).ThenBy(v => v.Sku).Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 100, 1, 500)).Select(v => new
+            {
+                v.Id, v.ProductId, v.Flagged, Photo = db.Photos.Where(p => p.OwnerId == v.ProductId).Select(p => (DateTime?)p.ChangedAt).FirstOrDefault(), v.Product!.Name, v.Sku, v.Barcode, v.Label, v.Product.Kind, v.Product.ServiceType, v.Product.Serialized, v.Product.SoldByWeight, v.Product.Unit, v.Product.SubCategory, v.CaseQty, v.Bin,
+                v.Price, v.Price2, v.Price3, v.Price4, v.Break2, v.Break3, v.Break4, v.ReorderPoint, v.ReorderQty, v.BaseStock, v.ShipWeight, v.CommissionType, v.Commission, v.MaxCommission, v.UpdatedAt, v.Active,
+                Sizes = v.Product.Variants.Count(x => x.Active),
+                Dept = db.Categories.Where(c => c.Id == v.Product.CategoryId).Select(c => c.Name).FirstOrDefault(), DeptColour = db.Categories.Where(c => c.Id == v.Product.CategoryId).Select(c => c.Colour).FirstOrDefault(),
+                Supplier = db.Suppliers.Where(s => s.Id == v.Product.SupplierId).Select(s => s.Name).FirstOrDefault(),
+                SupplierCode = db.ItemSuppliers.Where(i => i.ProductId == v.ProductId && i.Rank == 1).Select(i => i.Code).FirstOrDefault(),
+                TaxNumber = db.TaxRates.Where(t => t.Id == v.Product.TaxRateId).Select(t => t.Number).FirstOrDefault(), TaxBp = db.TaxRates.Where(t => t.Id == v.Product.TaxRateId).Select(t => t.RateBp).FirstOrDefault(),
+                OnHand = db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand),
+                Cost = seesCost ? v.Cost : (long?)null,
+                AvgCost = !seesCost ? null : db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand > 0)
+                    ? (long?)((db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand > 0).Sum(l => l.OnHand * l.AvgCost) + db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand > 0).Sum(l => l.OnHand) / 2) / db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand > 0).Sum(l => l.OnHand))
+                    : db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Select(l => (long?)l.AvgCost).FirstOrDefault(),
+                Epcs = db.RfidTags.Count(t => t.VariantId == v.Id && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")),
+                Epc = db.RfidTags.Where(t => t.VariantId == v.Id && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")).OrderBy(t => t.Epc).Select(t => t.Epc).FirstOrDefault(),
+                OnOrder = db.PurchaseOrders.Where(o => (store == null || o.StoreId == store) && (o.Status == "ordered" || o.Status == "part-received")).SelectMany(o => o.Lines).Where(l => l.VariantId == v.Id).Sum(l => l.Qty - l.Received),
+                CustomerOrders = db.CustomerOrders.Where(o => o.VariantId == v.Id && o.Status == "open" && (store == null || o.StoreId == store)).Sum(o => o.Qty),
+                Substitute = db.Variants.Where(x => x.Id == v.SubstituteId).Select(x => x.Sku).FirstOrDefault(), TagAlong = db.Variants.Where(x => x.Id == v.TagAlongId).Select(x => x.Sku).FirstOrDefault(), Parent = db.Variants.Where(x => x.Id == v.CaseId).Select(x => x.Sku).FirstOrDefault(),
+            }).ToListAsync();
+            var ids = rows.Select(r => r.Id).ToList();
+            var moves = (await Moved(db.StockMoves.AsNoTracking().Where(m => ids.Contains(m.VariantId) && (store == null || m.StoreId == store)))).ToLookup(m => m.Item);
+            // What sold this year (YTDTOTAL and YTDGROSS), only for the rows asked for.
+            var january = new DateOnly(clock.GetUtcNow().Year, 1, 1);
+            var sold = await (from l in db.SaleLines.AsNoTracking()
+                              join s in db.Sales on l.SaleId equals s.Id
+                              where ids.Contains(l.VariantId) && !s.Voided && s.BusinessDate >= january && (store == null || s.StoreId == store)
+                              group l by l.VariantId into g
+                              select new { g.Key, Qty = g.Sum(l => l.Qty), Gross = g.Sum(l => l.Total - l.Tax) }).ToDictionaryAsync(g => g.Key);
+            return new { Total = total, Rows = rows, Years = sold.Values.Select(g => new { Id = g.Key, g.Qty, g.Gross }), Moves = moves.Select(g => new { Id = g.Key, Added = g.Sum(m => m.Added), Sold = g.Sum(m => m.Sold) }) };
+        }).Needs(viewers);
+
+        // "Check stock": scan or type any of an item's codes, and see how many came in, how many were sold and how many are left.
+        api.MapGet("/inventory/check", async (string? code, Guid? id, Guid? storeId, Db db, Current me) =>
+        {
+            var store = me.StoreFilter(storeId);
+            var typed = (code ?? "").Trim().ToUpperInvariant();
+            var (found, by) = (id, "");
+            RfidTag? piece = null;
+            if (found is null)
+            {
+                if (typed == "") throw new Refuse("code.needed", "Scan or type a SKU, a barcode or an EPC.");
+                if (await db.Variants.Where(v => v.Sku == typed).Select(v => (Guid?)v.Id).FirstOrDefaultAsync() is { } sku) (found, by) = (sku, "SKU");
+                else if (await db.Variants.Where(v => v.Barcode == typed).Select(v => (Guid?)v.Id).FirstOrDefaultAsync() is { } barcode) (found, by) = (barcode, "barcode");
+                else if (Epc.Clean(typed) is { } epc && await db.RfidTags.AsNoTracking().FirstOrDefaultAsync(t => t.Epc == epc) is { } tag) (found, by, piece) = (tag.VariantId, "EPC", tag);
+                else if (await db.RfidTags.AsNoTracking().Where(t => t.Serial == typed).Take(2).ToListAsync() is [var only]) (found, by, piece) = (only.VariantId, "serial number", only);
+            }
+            var like = new List<object>();
+            if (found is null)
+            {
+                // Not a whole code. It may be a part of one, or of a name.
+                var some = await db.Variants.AsNoTracking().Matching(db, typed).Where(v => v.Active && v.Product!.Active).OrderBy(v => v.Product!.Name).ThenBy(v => v.Sku).Take(20)
+                    .Select(v => new { v.Id, v.Product!.Name, v.Label, v.Sku, v.Barcode, v.Product.Kind, OnHand = db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) }).ToListAsync();
+                if (some.Count == 1) found = some[0].Id; else like.AddRange(some);
+            }
+            if (found is null) return (object)new { By = by, Item = (object?)null, Stores = Array.Empty<object>(), Piece = (object?)null, Like = like };
+
+            var item = await db.Variants.AsNoTracking().Where(v => v.Id == found).Select(v => new
+            {
+                v.Id, v.ProductId, v.Product!.Name, v.Label, v.Sku, v.Barcode, v.Price, v.Bin, v.ReorderPoint, v.Product.Kind, v.Product.Unit, Active = v.Active && v.Product.Active,
+                Dept = db.Categories.Where(c => c.Id == v.Product.CategoryId).Select(c => c.Name).FirstOrDefault(), DeptColour = db.Categories.Where(c => c.Id == v.Product.CategoryId).Select(c => c.Colour).FirstOrDefault(), Photo = db.Photos.Where(p => p.OwnerId == v.ProductId).Select(p => (DateTime?)p.ChangedAt).FirstOrDefault(),
+                Epcs = db.RfidTags.Count(t => t.VariantId == v.Id && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")),
+                Epc = db.RfidTags.Where(t => t.VariantId == v.Id && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")).OrderBy(t => t.Epc).Select(t => t.Epc).FirstOrDefault(),
+            }).FirstOrDefaultAsync() ?? throw Refuse.NotFound("That item");
+            var moved = (await Moved(db.StockMoves.AsNoTracking().Where(m => m.VariantId == found && (store == null || m.StoreId == store)))).ToDictionary(m => m.Store);
+            var left = await db.StockLevels.AsNoTracking().Where(l => l.VariantId == found).ToDictionaryAsync(l => l.StoreId, l => l.OnHand);
+            var stores = await db.Stores.AsNoTracking().Where(s => (store == null || s.Id == store) && s.Active).OrderBy(s => s.Name).Select(s => new { s.Id, s.Name }).ToListAsync();
+            return new
+            {
+                By = by, Item = item, Like = like,
+                Stores = stores.Select(s => new { s.Id, s.Name, Added = moved.GetValueOrDefault(s.Id)?.Added ?? 0, Sold = moved.GetValueOrDefault(s.Id)?.Sold ?? 0, TakenOut = moved.GetValueOrDefault(s.Id)?.TakenOut ?? 0, Left = left.GetValueOrDefault(s.Id) }).ToList(),
+                Piece = piece is null ? null : new { piece.Epc, piece.Serial, piece.Status, Store = await db.Stores.Where(s => s.Id == piece.StoreId).Select(s => s.Name).FirstOrDefaultAsync() },
+            };
+        }).Needs(viewers);
+
+        // The small pictures in the lists. The address changes with the picture, so each one is fetched once.
+        api.MapGet("/photos/{id:guid}", async (Guid id, Db db, HttpContext ctx) =>
+        {
+            var data = await db.Photos.Where(p => p.OwnerId == id && db.Products.Any(x => x.Id == id)).Select(p => p.Data).FirstOrDefaultAsync() ?? throw Refuse.NotFound("That photo");
+            var (kind, picture) = (data[5..data.IndexOf(';')], data[(data.IndexOf(',') + 1)..]); // data:image/jpeg;base64,...
+            ctx.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
+            return Results.Bytes(Convert.FromBase64String(picture), kind);
+        }).Needs([.. viewers, Perm.Sell]);
+
+        // For the two "Suggest" buttons of New Item Entry: a free stock code, and the margin the department usually has.
+        // The margin is what is left after the tax, as the reports count it. Items that sell at a loss are no example to follow.
+        api.MapGet("/inventory/suggest", async (string? name, Guid? categoryId, Guid? storeId, Db db, Current me) =>
+        {
+            List<double> margins = [];
+            if (me.Can(Perm.Cost) && categoryId is { } dept)
+            {
+                var store = me.StoreFilter(storeId);
+                var inside = await db.Stores.Where(s => s.Active && (store == null || s.Id == store)).OrderBy(s => s.Name).Select(s => s.PricesIncludeTax).FirstOrDefaultAsync();
+                var items = await db.Variants.Where(v => v.Active && v.Cost > 0 && v.Price > v.Cost && v.Product!.CategoryId == dept)
+                    .Select(v => new { v.Price, v.Cost, TaxBp = db.TaxRates.Where(t => t.Id == v.Product!.TaxRateId).Select(t => t.RateBp).FirstOrDefault() }).Take(2000).ToListAsync();
+                margins = [.. items.Select(v => (Net: inside ? Domain.Pricing.WithoutTax(v.Price, v.TaxBp) : v.Price, v.Cost)).Where(v => v.Net > v.Cost).Select(v => (v.Net - v.Cost) * 10000.0 / v.Net)];
+            }
+            return new { Code = await CatalogEndpoints.FreeCode(db, name ?? ""), MarginBp = margins.Count == 0 ? (long?)null : (long)Math.Round(margins.Average()) };
+        }).Needs(Perm.Products);
+
+        // "Del": a sold item stays on record, so it is switched off and disappears from the lists and the tills.
+        api.MapPost("/inventory/{id:guid}/active", async (Guid id, ActiveBody b, Db db, Audit audit, TimeProvider clock) =>
+        {
+            var v = await db.Variants.Include(v => v.Product).ThenInclude(p => p!.Variants).FirstOrDefaultAsync(v => v.Id == id) ?? throw Refuse.NotFound("That item");
+            v.Active = b.Active; v.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+            v.Product!.Active = v.Product.Variants.Any(x => x.Active);
+            await audit.Write(b.Active ? "item.on" : "item.off", v.Sku, SalesService.Describe(v));
+            return Results.NoContent();
+        }).Needs(Perm.Products);
+
+        api.MapGet("/clients", async (string? q, string? by, string? show, string? sort, bool? desc, int? skip, int? take, Db db) =>
+        {
+            var query = Clients(db, q, by, show).AsNoTracking();
+            Expression<Func<Customer, object?>> order = sort switch
+            {
+                "number" => c => c.Number, "balance" => c => c.Balance, "points" => c => c.Points, "credit" => c => c.CreditLimit, "level" => c => c.PriceLevel,
+                _ => PartyOrder<Customer>(sort),
+            };
+            return new
+            {
+                Total = await query.CountAsync(), Owed = await query.SumAsync(c => c.Balance),
+                Rows = await query.Sort(order, desc).Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 100, 1, 500)).Select(c => new
+                {
+                    c.Id, c.Flagged, c.Number, c.Name, c.FirstName, c.LastName, c.Title, c.Company, c.Address1, c.Address2, c.City, c.State, c.Zip, c.Country, c.Phone, c.Ext, c.Fax, c.Mobile, c.Email, c.Website, c.ClientType, c.Birthday, c.LastPurchase, c.LastMailing,
+                    c.ExemptTax1, c.ExemptTax2, c.PriceLevel, c.DiscountBp, c.AccountNo, c.CreditLimit, c.Balance, c.Points, c.Expiry, c.ShipTo, c.Active,
+                }).ToListAsync(),
+            };
+        }).Needs(Perm.Customers, Perm.Money);
+
+        api.MapGet("/suppliers/browse", async (string? q, string? by, string? show, string? sort, bool? desc, int? skip, int? take, Db db) =>
+        {
+            var query = Sellers(db, q, by, show).AsNoTracking();
+            Expression<Func<Supplier, object?>> order = sort switch
+            {
+                "number" => s => s.Code, "items" => s => db.ItemSuppliers.Count(i => i.SupplierId == s.Id), "balance" => s => db.SupplierEntries.Where(e => e.SupplierId == s.Id).Sum(e => e.Amount),
+                _ => PartyOrder<Supplier>(sort),
+            };
+            return new
+            {
+                Total = await query.CountAsync(),
+                Rows = await query.Sort(order, desc).Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 100, 1, 500)).Select(s => new
+                {
+                    s.Id, s.Flagged, s.Code, s.Name, s.FirstName, s.LastName, s.Title, s.Company, s.Address1, s.Address2, s.City, s.State, s.Zip, s.Country, s.Phone, s.Ext, s.Fax, s.Mobile, s.Email, s.Website, s.ClientType, s.Birthday, s.LastPurchase, s.LastMailing,
+                    s.AccountNo, s.DiscountBp, s.CreditLimit, s.Active, Items = db.ItemSuppliers.Count(i => i.SupplierId == s.Id), Owed = db.SupplierEntries.Where(e => e.SupplierId == s.Id).Sum(e => e.Amount),
+                }).ToListAsync(),
+            };
+        }).Needs(Perm.Purchasing, Perm.Money);
+
+        // "Del" for a client or supplier. Their sales and payments stay on record, so they are switched off.
+        api.MapPost("/clients/{id:guid}/active", async (Guid id, ActiveBody b, ClientService clients) => { await clients.Change(id, new ClientBody(Active: b.Active)); return Results.NoContent(); }).Needs(Perm.Customers);
+        api.MapPost("/suppliers/{id:guid}/active", async (Guid id, ActiveBody b, ClientService clients) => { await clients.ChangeSupplier(id, new ClientBody(Active: b.Active)); return Results.NoContent(); }).Needs(Perm.Purchasing);
+
+        // The ticks. They choose rows for printing, labels, mailings and statements, and change nothing else.
+        api.MapPost("/flags", async (FlagBody b, Db db, Current me) =>
+        {
+            void Need(params string[] perms) { if (!perms.Any(me.Can)) throw new Refuse("auth.denied", "Your role does not allow this.", 403); }
+            var ids = b.Ids;
+            if (ids is { Length: > 5000 }) throw new Refuse("flags.many", "That is too many at once.");
+            switch (b.Kind)
+            {
+                case "items":
+                    Need(Perm.Products, Perm.Stock, Perm.Purchasing);
+                    var items = ids is null ? db.Variants.Matching(db, b.Q, b.By).Where(v => v.Active && v.Product!.Active) : db.Variants.Where(v => ids.Contains(v.Id));
+                    return new { Changed = await items.Where(v => v.Flagged != b.On).ExecuteUpdateAsync(x => x.SetProperty(v => v.Flagged, b.On)) };
+                case "clients":
+                    Need(Perm.Customers);
+                    var clients = ids is null ? Clients(db, b.Q, b.By, null) : db.Customers.Where(v => ids.Contains(v.Id));
+                    return new { Changed = await clients.Where(v => v.Flagged != b.On).ExecuteUpdateAsync(x => x.SetProperty(v => v.Flagged, b.On)) };
+                case "suppliers":
+                    Need(Perm.Purchasing);
+                    var sellers = ids is null ? Sellers(db, b.Q, b.By, null) : db.Suppliers.Where(v => ids.Contains(v.Id));
+                    return new { Changed = await sellers.Where(v => v.Flagged != b.On).ExecuteUpdateAsync(x => x.SetProperty(v => v.Flagged, b.On)) };
+                case "invoices":
+                    Need(Perm.Customers, Perm.Money);
+                    var invoices = InvoiceEndpoints.Fitting(db, me, ids is null ? b.Q : null, b.By, null, null);
+                    if (ids is not null) invoices = invoices.Where(s => ids.Contains(s.Id));
+                    return new { Changed = await invoices.Where(s => s.Flagged != b.On).ExecuteUpdateAsync(x => x.SetProperty(s => s.Flagged, b.On)) };
+                default: throw new Refuse("flags.kind", "That list has no flags.");
+            }
+        }).Needs(Perm.Products, Perm.Stock, Perm.Purchasing, Perm.Customers, Perm.Money);
+    }
+
+    private static Expression<Func<T, object?>> PartyOrder<T>(string? sort) where T : Party => sort switch
+    {
+        "first" => c => c.FirstName, "last" => c => c.LastName, "company" => c => c.Company, "title" => c => c.Title, "address" => c => c.Address1, "city" => c => c.City, "state" => c => c.State, "zip" => c => c.Zip, "country" => c => c.Country,
+        "phone" => c => c.Phone, "mobile" => c => c.Mobile, "email" => c => c.Email, "type" => c => c.ClientType, "birthday" => c => c.Birthday, "lastPurchase" => c => c.LastPurchase, "lastMailing" => c => c.LastMailing, "account" => c => c.AccountNo, "discount" => c => c.DiscountBp,
+        _ => c => c.Name,
+    };
+
+    private static IQueryable<T> Show<T>(IQueryable<T> rows, string? show) where T : Party => show switch { "flagged" => rows.Where(c => c.Active && c.Flagged), "off" => rows.Where(c => !c.Active), _ => rows.Where(c => c.Active) };
+
+    private static IQueryable<T> Named<T>(IQueryable<T> rows, string like, string? by) where T : Party => by switch
+    {
+        "first" => rows.Where(c => EF.Functions.Like(c.FirstName, like)),
+        "last" => rows.Where(c => EF.Functions.Like(c.LastName, like)),
+        "company" => rows.Where(c => EF.Functions.Like(c.Company, like)),
+        "city" => rows.Where(c => EF.Functions.Like(c.City, like)),
+        "phone" => rows.Where(c => EF.Functions.Like(c.Phone, like) || EF.Functions.Like(c.Mobile, like)),
+        "type" => rows.Where(c => EF.Functions.Like(c.ClientType, like)),
+        "account" => rows.Where(c => EF.Functions.Like(c.AccountNo, like)),
+        _ => rows.Where(c => EF.Functions.Like(c.Name, like) || EF.Functions.Like(c.Company, like) || EF.Functions.Like(c.FirstName, like) || EF.Functions.Like(c.LastName, like) || EF.Functions.Like(c.Phone, like) || EF.Functions.Like(c.Mobile, like)
+            || EF.Functions.Like(c.City, like) || EF.Functions.Like(c.Email, like) || EF.Functions.Like(c.ClientType, like) || EF.Functions.Like(c.AccountNo, like)),
+    };
+
+    private static IQueryable<Customer> Clients(Db db, string? q, string? by, string? show)
+    {
+        var rows = Show(db.Customers, show);
+        if (show == "owing") rows = rows.Where(c => c.Balance > 0);
+        foreach (var w in Common.Words(q)) rows = by == "number" ? rows.Where(c => c.Number.ToString() == w) : Named(rows, Common.Like(w), by);
+        return rows;
+    }
+
+    private static IQueryable<Supplier> Sellers(Db db, string? q, string? by, string? show)
+    {
+        var rows = Show(db.Suppliers, show);
+        foreach (var w in Common.Words(q)) rows = by == "number" ? rows.Where(s => EF.Functions.Like(s.Code, Common.Like(w))) : Named(rows, Common.Like(w), by);
+        return rows;
+    }
+}

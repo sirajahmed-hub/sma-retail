@@ -1,0 +1,36 @@
+// Entering many pieces of one item at once, each with its own EPC and, for some items, its own serial number.
+import { cleanEpc } from './epc'
+
+/** One piece being entered. An empty EPC means the system gives it one. */
+export type PieceRow = { epc: string; serial: string }
+export const blank: PieceRow = { epc: '', serial: '' }
+/** The server gives EPCs to this many pieces at a time. */
+export const MOST = 2000
+
+/** How many single pieces a quantity is, or 0 when it is not counted in pieces. Quantities are in thousandths. */
+export const piecesIn = (qty: number | null, weighed?: boolean) => (!weighed && qty && qty > 0 && qty % 1000 === 0 ? qty / 1000 : 0)
+
+/** Where the EPCs come from: the system gives them, the company put tags on the pieces already, or there are none. */
+export type Source = 'give' | 'read' | 'none'
+
+/** What the server needs: the pieces something was entered for, and how many more to give an EPC. */
+export function piecesBody(rows: PieceRow[], n: number, from: Source) {
+  if (from === 'none' || n > MOST) return { pieces: [], make: 0 }
+  const said = rows.slice(0, n).filter((r) => r.epc.trim() || r.serial.trim())
+  return { pieces: said.map((r) => ({ epc: r.epc.trim() || null, serial: r.serial.trim() || null })), make: from === 'read' ? 0 : n - said.length }
+}
+
+/** With the company's own tags, how many pieces nobody has read yet. No EPC is made up for those. */
+export const tagsMissing = (rows: PieceRow[], n: number, from: Source) => (from === 'read' ? n - rows.slice(0, n).filter((r) => cleanEpc(r.epc)).length : 0)
+
+/** The EPCs in a file from a handheld, whatever else is in it. One EPC may be written in groups of four, and one line may hold several. */
+export function epcsIn(text: string): string[] {
+  const found = text.split(/[\r\n\t,;"'|]+/).flatMap((cell) => { const parts = cell.trim().split(/\s+/).map(cleanEpc); return parts.some((p) => p) ? parts : [cleanEpc(cell)] })
+  return [...new Set(found.filter((e): e is string => !!e))]
+}
+
+/** Whether some of the pieces still need their serial number. */
+export const piecesMissing = (rows: PieceRow[], n: number) => rows.slice(0, n).filter((r) => r.serial.trim()).length < n
+
+/** SN-0099 is followed by SN-0100. Null when the number does not end in digits. */
+export const nextNumber = (s: string) => { const m = /^(.*?)(\d{1,15})$/.exec(s.trim()); return m ? m[1] + String(Number(m[2]) + 1).padStart(m[2].length, '0') : null }

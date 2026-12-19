@@ -1,0 +1,11 @@
+﻿SKU,Description,Size,Department,Category,Unit,Cost,Price,Stock,Reorder point,Tax,Location
+HAM-ROOH-800,Hamdard Rooh Afza,800 ml,Beverages,Syrups,pc,480,620,10,3,18%,B4
+PAK-ICS-1500,Pakola Ice Cream Soda,1.5 litre,Beverages,Soft drinks,pc,140,190,10,3,18%,B2
+DLD-OIL-1L,Dalda Cooking Oil,1 litre,Edible Grocery,Cooking oil,pc,480,600,10,3,18%,A3
+KNR-NOOD-CHK,Knorr Chicken Noodles,,Edible Grocery,Pasta and noodles,pc,45,60,10,3,18%,A5
+SHN-BIRY-60,Shan Bombay Biryani Masala,60 g,Edible Grocery,Recipe mixes,pc,100,140,10,3,18%,A4
+KNN-NUG-01,K&N's Chicken Nuggets,,Frozen,Nuggets,pc,750,980,10,3,18%,F1
+SRF-EXC-1KG,Surf Excel Washing Powder,1 kg,Home Care,Laundry,pc,500,640,10,3,18%,C1
+LMX-BAR-01,Lemon Max Dishwash Bar,,Home Care,Dishwash,pc,40,60,10,3,18%,C2
+DET-SOAP-ORG,Dettol Original Soap,,Health & Beauty,Soap,pc,110,150,10,3,18%,H2
+LIP-YEL-01,Lipton Yellow Label Tea,,Tea & Coffee,Black tea,pc,430,560,10,3,18%,T1

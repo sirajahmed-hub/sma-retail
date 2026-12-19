@@ -1,0 +1,31 @@
+﻿SKU,Barcode,Description,Size,Department,Category,Unit,Cost,Price,Stock,Reorder point,Location,Picture
+DAY-CHOC-01,8964000816516,Dayfresh Flavored Milk Chocolate,,Dairy,Flavoured milk,pc,90,110,20,5,E2,DAY-CHOC-01.jpg
+MAR-HONEY-500,8964000056080,Marhaba Honey,500 g,Edible Grocery,Honey,pc,790,950,20,4,A6,MAR-HONEY-500.jpg
+YNG-PNUT-450,725765615503,Young's Peanut Butter Creamy,450 g,Edible Grocery,Jams and spreads,pc,820,980,20,5,A6,YNG-PNUT-450.jpg
+NAT-OATS-400,4794236284001,Nature's Own White Oats,400 g,Edible Grocery,Breakfast,pc,570,690,20,5,A7,NAT-OATS-400.jpg
+SHG-GARLIC-01,8964000020531,Shangrila Garlic Chilli Sauce,,Edible Grocery,Sauces,pc,400,480,20,6,A5,SHG-GARLIC-01.jpg
+NAT-JAM-MIX-01,620514008868,National Mixed Fruit Jam,,Edible Grocery,Jams and spreads,pc,262,320,20,5,A6,NAT-JAM-MIX-01.jpg
+QAR-JSHIRIN-01,855434009378,Qarshi Jam-e-Shirin,,Beverages,Sharbat,pc,350,420,20,4,D3,QAR-JSHIRIN-01.jpg
+SFG-WHITE-168,8006540314159,Safeguard Pure White Plus Soap,168 g,Health & Beauty,Soap,pc,172,210,20,6,G1,SFG-WHITE-168.jpg
+PND-FACE-100,8961014263060,Pond's Bright Miracle Facewash,100 g,Health & Beauty,Face care,pc,460,560,20,8,G3,PND-FACE-100.jpg
+OREO-CHOC-01,8961003652318,Oreo Chocolate Cream Biscuits,,Snacks & Confectionery,Biscuits,pc,41,50,20,6,C1,OREO-CHOC-01.jpg
+DWN-NUG-270,8964000177556,Dawn Chicken Nuggets,270 g,Frozen,Nuggets,pc,395,480,20,6,F1,DWN-NUG-270.jpg
+DWN-VSAM-480,8964000177211,Dawn Vegetable Samosa,"480 g, 32 pieces",Frozen,Samosa and rolls,pc,430,520,20,8,F2,DWN-VSAM-480.jpg
+DWN-ROLL-440,8964000177433,Dawn Chicken Spring Roll,"440 g, 22 pieces",Frozen,Samosa and rolls,pc,490,590,20,3,F2,DWN-ROLL-440.jpg
+BBD-NUG-832,8964001242307,Big Bird Magic Chicken Nuggets,"832 g, 32 pieces",Frozen,Nuggets,pc,1090,1290,20,5,F1,BBD-NUG-832.jpg
+BBD-SEEKH-540,8964001242567,Big Bird Chicken Seekh Kabab,"540 g, 18 pieces",Frozen,Kababs,pc,920,1090,20,4,F3,BBD-SEEKH-540.jpg
+SAB-SHAMI-720,8964001541226,Sabroso Shami Kabab,"720 g, 18 pieces",Frozen,Kababs,pc,970,1150,20,4,F3,SAB-SHAMI-720.jpg
+SAB-SAM-1KG,8964001541264,Sabroso Chicken Samosa,"1 kg, 50 pieces",Frozen,Samosa and rolls,pc,1000,1190,20,5,F2,SAB-SAM-1KG.jpg
+SAB-PARATHA-5,8964001541325,Sabroso Plain Paratha,"400 g, 5 pieces",Frozen,Paratha and wraps,pc,262,320,20,4,F4,SAB-PARATHA-5.jpg
+DWN-WRAP-8,8961101816209,Dawn Tortilla Wrap,8 pieces,Frozen,Paratha and wraps,pc,345,420,20,4,F4,DWN-WRAP-8.jpg
+NAT-CHAAT-50,620514001029,National Chaat Masala,50 g,Edible Grocery,Salt and spices,pc,122,150,20,3,A3,NAT-CHAAT-50.jpg
+NAT-QUORMA-43,620514000565,National Quorma Recipe Mix,43 g,Edible Grocery,Salt and spices,pc,130,160,20,8,A3,NAT-QUORMA-43.jpg
+SHN-TIKKA-50,788821012029,Shan Tikka Seekh Kabab Mix,50 g,Edible Grocery,Salt and spices,pc,138,170,20,8,A3,SHN-TIKKA-50.jpg
+BKP-MAC-250,1358946343798,Bake Parlor Seven Spice Macaroni,250 g,Edible Grocery,Pasta and noodles,pc,195,240,20,4,A7,BKP-MAC-250.jpg
+YNG-RANCH-275,8964000063132,Young's Ranch Sauce,275 ml,Edible Grocery,Sauces,pc,395,480,20,3,A5,YNG-RANCH-275.jpg
+SHZ-JAM-TIN-01,8964000051245,Shezan Mix Fruit Jam,Tin,Edible Grocery,Jams and spreads,pc,540,650,20,3,A6,SHZ-JAM-TIN-01.jpg
+SHZ-MANGO-250,5078643001017,Shezan Mango Juice,250 ml,Beverages,Juices,pc,64,80,20,4,D3,SHZ-MANGO-250.jpg
+OLP-MILK-1500,8964000346334,Olper's Full Cream Milk,1.5 litre,Dairy,Milk,pc,465,520,20,3,E1,OLP-MILK-1500.jpg
+BLU-BAND-TUB-01,8961102110313,Blue Band Margarine Spread,Tub,Dairy,Butter and margarine,pc,575,690,20,3,E2,BLU-BAND-TUB-01.jpg
+LU-NANKHATAI-6,8961003021763,LU Bakeri Nankhatai,6 snack packs,Snacks & Confectionery,Biscuits,pc,198,240,20,3,C1,LU-NANKHATAI-6.jpg
+HIL-WISPY-01,8961101789398,Hilal Wispy Mini Cone Chocolate,,Snacks & Confectionery,Chocolates,pc,12,15,20,3,C3,HIL-WISPY-01.jpg

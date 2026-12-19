@@ -1,0 +1,1 @@
+{ "name": "SMA Retail V2", "short_name": "SMA Retail", "start_url": "/till", "display": "standalone", "background_color": "#266764", "theme_color": "#266764", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

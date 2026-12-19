@@ -1,0 +1,43 @@
+// A pretend D2184 RFID reader, for trying the system without one. It answers on this computer only, at 127.0.0.1:4001.
+//   node tools/d2184-sim.mjs [--port 4001] EPC EPC ...
+// Type an EPC and Enter to lay that tag in front of it, or to take it away again.
+import { createServer } from 'node:net'
+import { createInterface } from 'node:readline'
+
+const args = process.argv.slice(2), at = args.indexOf('--port')
+const port = at < 0 ? 4001 : Number(args.splice(at, 2)[1])
+const clean = (s) => { const t = s.trim().toUpperCase(); return /^([0-9A-F]{4})+$/.test(t) ? t : null }
+const tags = new Set(args.map(clean).filter(Boolean))
+
+/** A0, length, address, command, data, checksum. */
+const message = (command, ...data) => { const b = [0xa0, data.length + 3, 0x01, command, ...data]; return Buffer.from([...b, (256 - (b.reduce((x, y) => x + y, 0) & 255)) & 255]) }
+
+createServer((line) => {
+  let came = Buffer.alloc(0), antenna = 0
+  console.log('Something connected.')
+  line.on('data', (d) => {
+    came = Buffer.concat([came, d])
+    while (came.length >= 2 && came.length >= came[1] + 2) {
+      const [, length, , command, value] = came, came0 = came
+      came = came.subarray(length + 2)
+      if (command === 0x72) line.write(message(command, 6, 9)) // firmware
+      else if (command === 0x66) line.write(message(command, 0x10)) // power
+      else if (command === 0x61) { console.log(came0[5] ? `Siren on output ${value}: ON` : `Siren on output ${value}: off`); line.write(message(command, 0x10)) }
+      else if (command === 0x74) { antenna = value; line.write(message(command, antenna > 3 ? 0x47 : 0x10)) }
+      else if (command === 0x89) {
+        if (antenna > 0) { line.write(message(command, 0x22)); continue } // only the first antenna is connected
+        for (const t of tags) line.write(message(command, antenna, 0x30, 0x00, ...Buffer.from(t, 'hex'), 79))
+        line.write(message(command, antenna, 0, 40, 0, 0, 0, tags.size))
+      }
+    }
+  })
+  line.on('error', () => {})
+  line.on('close', () => console.log('It disconnected.'))
+}).listen(port, '127.0.0.1', () => console.log(`A pretend D2184 is at 127.0.0.1:${port} with ${tags.size} tags in front of it.`))
+
+createInterface({ input: process.stdin }).on('line', (l) => {
+  const t = clean(l)
+  if (!t) return console.log('That is not an EPC.')
+  if (!tags.delete(t)) tags.add(t)
+  console.log(`${tags.has(t) ? 'Laid down' : 'Taken away'}. ${tags.size} tags now.`)
+})
