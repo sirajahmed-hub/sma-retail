@@ -45,7 +45,7 @@ public static class StockEndpoints
                         let known = db.StockLevels.Any(l => l.VariantId == v.Id && l.StoreId == s.Id)
                         let expires = db.Batches.Where(b => b.VariantId == v.Id && b.StoreId == s.Id && b.Remaining > 0).Min(b => (DateOnly?)b.Expires)
                         where !onlyPieces || db.RfidTags.Any(t => t.VariantId == v.Id && t.StoreId == s.Id && (EF.Functions.Like(t.Epc, piece) || EF.Functions.Like(t.Serial, serial)))
-                        where show == null || show == "" || (show == "in" && onHand > 0) || (show == "out" && onHand <= 0) || (show == "low" && ((v.ReorderPoint > 0 && onHand <= v.ReorderPoint) || (onHand < low && known))) || (show == "high" && high > 0 && onHand > high) || (show == "negative" && onHand < 0) || (show == "expiring" && expires <= soon)
+                        where show == null || show == "" || (show == "in" && onHand > 0) || (show == "out" && onHand <= 0) || (show == "low" && known && (onHand < low || (v.ReorderPoint > 0 && onHand <= v.ReorderPoint))) || (show == "high" && high > 0 && onHand > high) || (show == "negative" && onHand < 0) || (show == "expiring" && expires <= soon)
                         orderby v.Product!.Name, v.Sku, s.Name
                         select new
                         {
@@ -70,7 +70,7 @@ public static class StockEndpoints
             var rows = lines.Select(x => (x.ReorderPoint, OnHand: x.Level?.OnHand ?? 0, Cost: x.Level?.AvgCost ?? 0, Known: x.Level is not null)).ToList();
             return new
             {
-                Items = rows.Count, In = rows.Count(x => x.OnHand > 0), Out = rows.Count(x => x.OnHand <= 0), Low = rows.Count(x => (x.ReorderPoint > 0 && x.OnHand <= x.ReorderPoint) || (x.Known && x.OnHand < limits.Low)),
+                Items = rows.Count, In = rows.Count(x => x.OnHand > 0), Out = rows.Count(x => x.OnHand <= 0), Low = rows.Count(x => x.Known && (x.OnHand < limits.Low || (x.ReorderPoint > 0 && x.OnHand <= x.ReorderPoint))),
                 High = rows.Count(x => limits.High > 0 && x.OnHand > limits.High),
                 Value = me.Can(Perm.Cost) ? rows.Where(x => x.OnHand > 0).Sum(x => StockService.Value(x.OnHand, x.Cost)) : (long?)null,
             };

@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using SmaRetail.Data;
 using SmaRetail.Security;
@@ -13,6 +14,7 @@ public record RangeBody(int Power);
 public record ShelfBody(Guid? StoreId);
 public record GiveBody(Guid VariantId, Guid StoreId);
 public record RetagBody(string Epc, string To);
+public record WrittenBody(string Epc);
 /// <summary>One piece in a list, with what it is and the receipt it was sold on.</summary>
 public sealed class PieceRow
 {
@@ -68,9 +70,11 @@ public static class RfidEndpoints
             };
         }).Needs(Perm.Rfid, Perm.Stock);
 
-        rfid.MapGet("/tags", async (Guid? storeId, string? q, string? by, string? status, int? flag, Guid? variantId, Guid? entryId, int? page, int? size, Db db, Current me) =>
+        // With "made", only the pieces whose EPC was given by the system and is not on a tag yet.
+        rfid.MapGet("/tags", async (Guid? storeId, string? q, string? by, string? status, int? flag, Guid? variantId, Guid? entryId, bool? made, int? page, int? size, Db db, Current me) =>
         {
             var query = Pieces(db, me.StoreFilter(storeId), q, by, status, flag, variantId, entryId);
+            if (made is { } waiting) query = query.Where(p => p.Made == waiting);
             return new { Total = await query.CountAsync(), Rows = await query.Page(page, size, 200).ToListAsync() };
         }).Needs(Perm.Rfid, Perm.Stock);
 
@@ -146,6 +150,22 @@ public static class RfidEndpoints
             await audit.Write("rfid.retagged", old.Epc, $"Now {to}", old.StoreId);
             return Results.NoContent();
         }).Needs(Perm.Rfid, Perm.Stock);
+
+        // The handheld has written an EPC that was made here onto a tag. From now on a reader can find that piece.
+        rfid.MapPost("/written", async (WrittenBody b, Db db, Current me, Audit audit, TimeProvider clock) =>
+        {
+            var tag = await db.RfidTags.FindAsync(Epc.Clean(b.Epc) ?? "") ?? throw Refuse.NotFound("That EPC");
+            me.NeedStore(tag.StoreId);
+            if (tag.Status is not ("in-stock" or "missing")) throw new Refuse("epc.status", "Only a piece in stock can get a tag.");
+            if (tag.LastSeenAt is not null) throw new Refuse("epc.written", "This EPC is already on a tag. Two tags with the same EPC count as one piece, so write another EPC on this one.", 409);
+            tag.Status = "in-stock"; tag.LastSeenAt = clock.GetUtcNow().UtcDateTime;
+            await audit.Write("rfid.written", tag.Epc, "Written on a tag", tag.StoreId);
+            return Results.NoContent();
+        }).Needs(Perm.Rfid);
+
+        // Where the handheld app finds this server, and the code of its certificate. It is shown as a QR code for the app to scan.
+        rfid.MapGet("/handheld", (Handhelds handhelds, IDataProtectionProvider protection) =>
+            new { handhelds.On, Urls = handhelds.Urls(), Code = handhelds.On ? handhelds.Code(protection) : null }).Needs(Perm.Rfid, Perm.Stock);
 
         // With AddStock, each newly linked tag is also one more item in stock. A tag read twice is refused the second time, so it cannot count twice.
         rfid.MapPost("/link", async (LinkBody b, Db db, Current me, RfidService s, StockService stock, Audit audit) =>

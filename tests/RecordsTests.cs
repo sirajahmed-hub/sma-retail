@@ -127,12 +127,25 @@ public class RecordsTests(Shop shop)
         var rows = (await owner.Get($"/stock?storeId={shop.Lahore}&q={Uri.EscapeDataString(name)}")).Ok()["rows"].AsArray();
         Assert.Equal(["12000", "0"], rows.OrderBy(r => (string)r!["label"]!).Select(r => r!["onHand"]!.ToString()));
         Assert.Equal(("Things", 90000L), ((string)rows[0]!["category"]!, (long)rows[0]!["price"]!));
-        Assert.Equal((2, 1, 1, 1), (await Lines(""), await Lines("in"), await Lines("out"), await Lines("low")));
+        Assert.Equal((2, 1, 1, 0), (await Lines(""), await Lines("in"), await Lines("out"), await Lines("low"))); // the red one was never kept here, so it is not running low
         Assert.Equal((2, 0), (await Lines("", $"&categoryId={shop.Category}"), await Lines("", $"&categoryId={Guid.NewGuid()}")));
         Assert.Equal(1L, await shop.Query<long>("SELECT count(*) FROM StockMoves m JOIN Variants v ON v.Id = m.VariantId JOIN Products p ON p.Id = v.ProductId WHERE p.Name = @n AND m.Kind = 'opening' AND m.Qty = 12000 AND m.UnitCost = 60000", ("@n", name)));
         var after = (await owner.Get($"/stock/summary?storeId={shop.Lahore}")).Ok();
         long Up(string key) => (long)after[key]! - (long)before[key]!;
-        Assert.Equal((2L, 1L, 1L, 1L, 720_000L), (Up("items"), Up("in"), Up("out"), Up("low"), Up("value")));
+        Assert.Equal((2L, 1L, 1L, 0L, 720_000L), (Up("items"), Up("in"), Up("out"), Up("low"), Up("value")));
+        // The Inventory window goes by the same rule, for one store and for all of them.
+        async Task<(int, int)> Window() => ((int)(await owner.Get($"/inventory?q={Uri.EscapeDataString(name)}&show=low&storeId={shop.Lahore}")).Ok()["total"]!, (int)(await owner.Get($"/inventory?q={Uri.EscapeDataString(name)}&show=low")).Ok()["total"]!);
+        Assert.Equal((0, 0), await Window());
+        // Once the blue one is down to its own reorder level it is low, in the list, the figure and on the home page alike. Sold out, it still is.
+        var blue = (Guid)rows.Single(r => (string)r!["label"]! == "Blue")!["id"]!;
+        foreach (var taken in new[] { -7_000, -5_000 })
+        {
+            (await owner.Post("/stock/adjust", new { storeId = shop.Lahore, variantId = blue, qty = taken, reason = "Test" })).Ok();
+            after = (await owner.Get($"/stock/summary?storeId={shop.Lahore}")).Ok();
+            Assert.Equal((1, 1L), (await Lines("low"), Up("low")));
+            Assert.Equal((1, 1), await Window());
+            Assert.Equal((long)after["low"]!, (long)(await owner.Get($"/dashboard?storeId={shop.Lahore}")).Ok()["lowStock"]!);
+        }
 
         // Refused stock takes the item with it, so nothing is left half done.
         (await owner.Post("/products", Item(name + " a", 5000, null))).Is(400, "store.needed");

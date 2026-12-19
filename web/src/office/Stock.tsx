@@ -6,6 +6,7 @@ import { useLiveApi } from '../lib/live'
 import { cleanEpc } from '../lib/epc'
 import { ago, count, dateTime, day, matches, money, plural, qty, rsShort } from '../lib/format'
 import { Btn, Check, Confirm, Empty, Field, FindBox, FormModal, ItemPicker, itemName, Modal, Notice, PAGE, Pager, QtyBox, SearchBox, Seg, Table, Tag, useToast, useTry, type By, type Item } from '../lib/ui'
+import { HandheldButton } from './Handheld'
 import { StoreField, useOneStore, useSession } from './session'
 import { CategorySelect, CategoryTag, ItemCell, type Category } from './category'
 import { Tile } from './tile'
@@ -485,11 +486,11 @@ function Readers() {
   const list = data?.filter((r) => !store || r.storeId === store)
   return (
     <>
-      <section className="card"><Table what={['reader', 'readers']} rows={list} loading={loading && !data} error={error} rowKey={(r) => r.id} onRow={can('rfid') ? setEdit : undefined} off={(r) => !r.active} empty={<Empty icon={<Nfc size={34} strokeWidth={1.5} />}>No readers yet. A handheld that types like a keyboard, such as the Chainway C72, needs no set-up here.</Empty>} cols={[
+      <section className="card"><Table what={['reader', 'readers']} rows={list} loading={loading && !data} error={error} rowKey={(r) => r.id} onRow={can('rfid') ? setEdit : undefined} off={(r) => !r.active} empty={<Empty icon={<Nfc size={34} strokeWidth={1.5} />}>No readers yet. A Chainway C72 is not added here. Press Connect a C72 instead.</Empty>} cols={[
         { head: 'Reader', cell: (r) => <><span className="strong">{r.name}</span><div className="sub">{stores.find((s) => s.id === r.storeId)?.name}</div></> }, { head: 'Used', cell: (r) => <>{purpose[r.purpose]}{r.tillId && <div className="sub">{tills?.find((t) => t.id === r.tillId)?.name}</div>}</> },
         { head: 'Connection', cell: (r) => (!r.address ? <span className="muted">Sends by itself</span> : <><div className="row tight">{!r.active ? null : r.state?.kind === 'on' ? <Tag kind="good">Connected</Tag> : r.state?.kind === 'problem' ? <Tag kind="bad">Not connected</Tag> : <Tag>Connecting…</Tag>}<span className="mono small">{r.address}</span></div>{r.active && r.state?.kind === 'problem' && <div className="sub wrap-text">{r.state.text}</div>}{r.state?.kind === 'on' && <div className="sub">{r.state.text.replace(/^Connected\. /, '')}</div>}</>) },
         { head: 'Last read', cell: (r) => (r.lastSeenAt ? <span title={dateTime(r.lastSeenAt, zone)}>{ago(r.lastSeenAt)}</span> : 'Never') }, { head: '', cell: (r) => !r.active && <Tag>Off</Tag> }, ...(can('rfid') ? [{ head: '', n: true, cell: (r: Reader) => !r.address && <Btn size="small" onClick={() => setRenew(r)}>New key</Btn> }] : [])]} /></section>
-      {can('rfid') && <div><Btn icon={<Plus size={18} />} onClick={() => setEdit({ name: '', storeId: store || stores[0].id, purpose: 'till', tillId: null, active: true, address: FACTORY, antennas: '1', power: 0, siren: 0 })}>Add a reader</Btn></div>}
+      {can('rfid') && <div className="row wrap"><HandheldButton /><Btn icon={<Plus size={18} />} onClick={() => setEdit({ name: '', storeId: store || stores[0].id, purpose: 'till', tillId: null, active: true, address: FACTORY, antennas: '1', power: 0, siren: 0 })}>Add a reader</Btn></div>}
       {edit && <FormModal title={edit.id ? 'Reader' : 'Add a reader'} width={520} onClose={() => setEdit(null)} disabled={!edit.name?.trim() || (edit.purpose === 'till' && !edit.tillId) || (way !== 'self' && (!edit.address || !edit.antennas)) || (edit.purpose === 'shelf' && way === 'self')} save={async () => {
         const body = { name: edit.name, storeId: edit.storeId, purpose: edit.purpose, tillId: edit.purpose === 'till' ? edit.tillId : null, active: edit.active, address: edit.address, antennas: edit.antennas, power: edit.power, siren: edit.purpose === 'door' ? edit.siren ?? 0 : 0 }
         if (edit.id) await api('/rfid/readers/' + edit.id, { method: 'PUT', body }); else { const r = await api<{ key: string }>('/rfid/readers', { body }); if (!edit.address) setKey({ name: edit.name!, key: r.key }) } reload() }}>

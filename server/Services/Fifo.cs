@@ -120,10 +120,10 @@ public sealed class LevelRow
         let level = db.StockLevels.Where(l => l.VariantId == v.Id && l.StoreId == s.Id).Select(l => (long?)l.OnHand).FirstOrDefault()
         select new LevelRow { VariantId = v.Id, StoreId = s.Id, Store = s.Name, Name = v.Product!.Name, Label = v.Label, Sku = v.Sku, Unit = v.Product.Unit, OnHand = level ?? 0, ReorderPoint = v.ReorderPoint, Known = level != null };
 
-    /// <summary>The same rule as <see cref="Limits.Mark"/>, for the database.</summary>
+    /// <summary>The same rule as <see cref="Limits.Mark"/>, for the database. An item this store never had is not low there.</summary>
     public static IQueryable<LevelRow> Low(Db db, Guid? store, Limits limits)
     {
         var low = limits.Low;
-        return All(db, store).Where(x => (x.ReorderPoint > 0 && x.OnHand <= x.ReorderPoint) || (x.Known && x.OnHand < low));
+        return All(db, store).Where(x => x.Known && (x.OnHand < low || (x.ReorderPoint > 0 && x.OnHand <= x.ReorderPoint)));
     }
 }

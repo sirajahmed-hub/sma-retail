@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+# Chainway's library is not ours to publish, and the finished app has it inside.
+app/libs/*.aar
+*.apk
+*.jks
+*.keystore

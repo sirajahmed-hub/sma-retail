@@ -77,7 +77,7 @@ public sealed partial class D2184Reader : IDisposable
         return $"{at.Address}:{(at.Port == 0 ? DefaultPort : at.Port)}";
     }
 
-    private static bool IsPrivate(IPAddress a)
+    public static bool IsPrivate(IPAddress a)
     {
         var b = a.GetAddressBytes();
         return b[0] is 10 or 127 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254);

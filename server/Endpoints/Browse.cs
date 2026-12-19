@@ -44,7 +44,8 @@ public static class BrowseEndpoints
             if (show == "low")
             {
                 var low = (await settings.Limits()).Low;
-                query = query.Where(v => (v.ReorderPoint > 0 && db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= v.ReorderPoint)
+                // An item that was never kept here is not low here, whatever its reorder level.
+                query = query.Where(v => (v.ReorderPoint > 0 && db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store)) && db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= v.ReorderPoint)
                     || db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand < low));
             }
             if (show == "out") query = query.Where(v => db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= 0);
@@ -124,7 +125,7 @@ public static class BrowseEndpoints
 
             var item = await db.Variants.AsNoTracking().Where(v => v.Id == found).Select(v => new
             {
-                v.Id, v.ProductId, v.Product!.Name, v.Label, v.Sku, v.Barcode, v.Price, v.Bin, v.ReorderPoint, v.Product.Kind, v.Product.Unit, Active = v.Active && v.Product.Active,
+                v.Id, v.ProductId, v.Product!.Name, v.Label, v.Sku, v.Barcode, v.Price, v.Bin, v.ReorderPoint, v.Product.Kind, v.Product.Unit, v.Product.TrackExpiry, v.Product.TrackRfid, v.Product.Serialized, v.Product.SoldByWeight, Active = v.Active && v.Product.Active,
                 Dept = db.Categories.Where(c => c.Id == v.Product.CategoryId).Select(c => c.Name).FirstOrDefault(), DeptColour = db.Categories.Where(c => c.Id == v.Product.CategoryId).Select(c => c.Colour).FirstOrDefault(), Photo = db.Photos.Where(p => p.OwnerId == v.ProductId).Select(p => (DateTime?)p.ChangedAt).FirstOrDefault(),
                 Epcs = db.RfidTags.Count(t => t.VariantId == v.Id && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")),
                 Epc = db.RfidTags.Where(t => t.VariantId == v.Id && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")).OrderBy(t => t.Epc).Select(t => t.Epc).FirstOrDefault(),

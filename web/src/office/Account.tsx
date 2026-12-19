@@ -1,21 +1,10 @@
-import { useMemo, useState } from 'react'
-import qrcode from 'qrcode-generator'
+import { useState } from 'react'
 import { Copy, KeyRound, ShieldCheck, ShieldOff } from 'lucide-react'
 import { ChangePassword, ProfileForm, type Profile } from '../lib/account'
 import { api, messageOf } from '../lib/api'
+import { Qr } from '../lib/qr'
 import { Btn, Field, FormModal, Notice, Tag, useToast } from '../lib/ui'
 import { useSession } from './session'
-
-function Qr({ text }: { text: string }) {
-  const { d, n } = useMemo(() => {
-    const q = qrcode(0, 'M'); q.addData(text); q.make()
-    const n = q.getModuleCount()
-    let d = ''
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`
-    return { d, n }
-  }, [text])
-  return <svg viewBox={`-3 -3 ${n + 6} ${n + 6}`} width={190} height={190} role="img" aria-label="QR code for your authenticator app" shapeRendering="crispEdges" style={{ background: '#fff', borderRadius: 12, flex: 'none' }}><path d={d} fill="#000" /></svg>
-}
 
 export function TwoFactorSetup({ onDone }: { onDone: () => unknown }) {
   const say = useToast()
@@ -44,7 +33,7 @@ export function TwoFactorSetup({ onDone }: { onDone: () => unknown }) {
   return (
     <form className="stack" onSubmit={(e) => { e.preventDefault(); void run(async () => setCodes((await api<{ recoveryCodes: string[] }>('/auth/2fa/finish', { body: { code } })).recoveryCodes)) }}>
       <div className="row wrap top" style={{ gap: 20 }}>
-        <Qr text={start.link} />
+        <Qr text={start.link} label="QR code for your authenticator app" />
         <div className="stack grow" style={{ minWidth: 220 }}>
           <p>Scan this with an authenticator app on your phone, such as Google Authenticator or Microsoft Authenticator.</p>
           <p className="small muted">Cannot scan? Type this key into the app:<br /><span className="mono">{start.secret.match(/.{1,4}/g)!.join(' ')}</span></p>

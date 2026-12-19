@@ -91,8 +91,9 @@ Edit `appsettings.json` in that folder:
 | `DataDir` | Where the keys and backups are kept. The default is `shop-data` beside the program. |
 | `Urls` | The address the program listens on. The default is `http://localhost:5280`. IIS ignores it. |
 | `SignInsPerMinute` | Sign-in tries allowed each minute from one address. The default is 20. |
+| `Handhelds` | An address for the C72 app on the shop's own network, such as `https://*:5443`. Empty means off, which is the default. See [The C72 app](#the-c72-app). |
 
-The program refuses plain HTTP from any other computer, and there is no setting to turn that off. Something in front of it must provide HTTPS.
+The program refuses plain HTTP from any other computer, and there is no setting to turn that off. Something in front of it must provide HTTPS. Only the C72 app does without that, see [The C72 app](#the-c72-app).
 
 **With IIS:** install the .NET 10 Hosting Bundle, create a site that points to the folder, and add an HTTPS binding with a certificate. Use one worker process. Give the application pool's account permission to change the data folder, and to use the database: in SQL Server Management Studio make an empty database `SmaRetail`, add a login for `IIS APPPOOL\<the pool's name>`, and make it `db_owner` of that database. In the pool's advanced settings, set the start mode to AlwaysRunning and the idle time-out to 0, or the daily backup will not run while the site sleeps.
 
@@ -216,7 +217,7 @@ Only **Description** and **Price** are needed. The other columns are SKU, Barcod
 
 ### From an EPC to a tag
 
-An EPC given by the system is only a number until it is on a tag. **Download the list**, shown after saving and in Stock, RFID, EPC list, gives a file for a label printer or the handheld's tag-writing app. If a piece already has a tag, open its line in the EPC list and read that tag: its EPC takes the place of the given one. The list marks those that are "Not on a tag yet".
+An EPC given by the system is only a number until it is on a tag. **Download the list**, shown after saving and in Stock, RFID, EPC list, gives a file for a label printer. Or write them one by one with **Write tags** in [the C72 app](#the-c72-app). If a piece already has a tag, open its line in the EPC list and read that tag: its EPC takes the place of the given one. The list marks those that are "Not on a tag yet".
 
 ## Keyboard shortcuts
 
@@ -281,11 +282,46 @@ From then on:
 - a door reader sounds the alarm when an unpaid item passes it
 - a piece past its expiry date is refused at the till
 
-### Handheld readers
+### The C72 app
+
+An Android app for the Chainway C72, in the folder `handheld`. Hold the scan key to read, let go to stop.
+
+| In the app | What it does |
+|---|---|
+| **Add stock** | Reads the tags the company put on new stock. Choose the item, its expiry date and batch, read the carton, save. Each new tag adds one to stock. **Already in stock** links the tags without changing the figure. |
+| **Check** | Says what tags are: item, SKU, flag, expiry date. With a barcode, it says how many came in, were sold and are left in each store. |
+| **Count stock** | Reads along the shelves into a count. Finish the count on the computer, in Stock, Counts. |
+| **Find a piece** | Leads to one piece by its EPC. It beeps faster when it is closer. |
+| **Write tags** | Puts the EPCs of the system on blank tags, one at a time, and reads each one back. It refuses a tag that is already on a piece here. |
+
+Staff sign in with their own name and password and see only what their role allows. It needs a connection. If the connection breaks, what was read stays on the screen until it is back.
+
+**Putting it on the C72:** copy `handheld/SMA-Retail-C72.apk` to the handheld over USB, open it there in the file manager and allow the installation.
+
+**Over the shop's Wi-Fi:**
+
+1. Start the program with `--Handhelds https://*:5443`, or put `"Handhelds": "https://*:5443"` in `appsettings.json`.
+2. Let Windows allow port 5443 on private networks. In PowerShell as administrator:
+   ```powershell
+   New-NetFirewallRule -DisplayName "SMA Retail handhelds" -Direction Inbound -Protocol TCP -LocalPort 5443 -Profile Private -Action Allow
+   ```
+3. On the computer open Stock, RFID, Readers and press **Connect a C72**. On the handheld, scan the QR code.
+
+The program makes its own certificate for this address. The QR code tells the app which one it is, and the app talks to no other. Give the computer a fixed address in the router, or the code has to be scanned again when the address changes.
+
+**Over a USB cable, for trying it:** turn on USB debugging on the C72, connect it and type this on the computer. Then press **Use the cable** in the app.
+
+```powershell
+adb reverse tcp:5280 tcp:5280
+```
+
+**Building it:** needs JDK 17 and the Android SDK (platform 34). Put `DeviceAPI_V2.0.3_20260313.aar` from Chainway's SDK in `handheld/app/libs`. It belongs to Chainway and is not in this repository. Then run `gradlew assembleRelease` in `handheld`. The app is signed with the key of the computer that built it, so one built on another computer installs only after the old one is removed.
+
+### Other handheld readers
 
 Use the reader's keyboard mode (on Chainway devices, the Keyboard Emulator app). Set it to send the EPC in hexadecimal followed by Enter. It then types into the till, the counts and the link screen like a barcode scanner.
 
-A handheld such as the C72 is an Android device, and it types into the page open on its own screen. It must open this system in its own browser, so the system has to be on an HTTPS address the handheld can reach. See [Put it on a server](#put-it-on-a-server).
+A handheld with Android types into the page open on its own screen. It must open this system in its own browser, so the system has to be on an HTTPS address the handheld can reach. See [Put it on a server](#put-it-on-a-server).
 
 ### The D2184 and D2184B
 
@@ -397,6 +433,7 @@ What is left to you: full-disk encryption on the server and till computers, Wind
 |---|---|
 | `server` | ASP.NET Core 10, EF Core, SQL Server. The built pages are in `server/wwwroot`. |
 | `web` | Next.js, React and TypeScript. `src/app` holds the addresses, `src/till` the till, `src/office` the office. |
+| `handheld` | The Android app for the Chainway C72, in Java. |
 | `shared` | Price examples that both the server and the till must work out the same way. |
 | `tests` | Server tests. The web tests are in `web/tests`. |
 | `tools` | The RFID reader simulator, the program that makes the sample items, and the one that moves data from the older version. |
@@ -409,6 +446,7 @@ cd web; npm install; npm run build    # rebuild the pages after changing them
 cd web; npm run dev                   # pages that change while you edit, on port 5282, with the server running
 cd web; npm test                      # web tests
 cd tests; dotnet test                 # server tests, about 3 minutes. They make and delete their own databases on .\SQLEXPRESS
+cd handheld; node tests/run.mjs       # the parts of the C72 app that need no handheld
 ```
 
 Stop the server before building it again, because Windows locks a running program.

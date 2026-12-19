@@ -26,6 +26,16 @@ var place = new SqlConnectionStringBuilder(builder.Configuration.GetConnectionSt
 if (builder.Configuration["Database"] is { Length: > 0 } other) place.InitialCatalog = other;
 var where = new DatabasePlace(place.ToString(), Path.Combine(dataDir, "backups"));
 
+// For handhelds on the shop's own network. Off unless the setting names an address.
+var handhelds = new Handhelds(dataDir, builder.Configuration[Handhelds.Setting]);
+builder.Services.AddSingleton(handhelds);
+if (handhelds.On)
+{
+    builder.WebHost.UseUrls([.. (builder.Configuration["Urls"] ?? "http://localhost:5280").Split(';', StringSplitOptions.RemoveEmptyEntries), handhelds.Listen]);
+    builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(h => h.ServerCertificate = handhelds.Certificate(k.ApplicationServices.GetRequiredService<IDataProtectionProvider>())));
+    builder.Configuration["AllowedHosts"] = string.Join(';', [builder.Configuration["AllowedHosts"], .. handhelds.Hosts()]);
+}
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<Versions>();
 builder.Services.AddSingleton<RfidFeed>();
