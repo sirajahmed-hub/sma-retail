@@ -78,7 +78,7 @@ To start again, stop the server, delete `server/shop-data`, and delete the datab
 
 ```powershell
 cd server
-dotnet publish -c Release -o C:\SmaRetailV2
+dotnet publish -c Release -o C:\SmaRetail
 ```
 
 Edit `appsettings.json` in that folder:

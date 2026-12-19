@@ -1,5 +1,5 @@
 {
-  "name": "sma-retailv2-web",
+  "name": "sma-retail-web",
   "version": "1.0.0",
   "scripts": {
     "test": "vitest run",
