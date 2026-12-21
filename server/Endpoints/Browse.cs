@@ -26,6 +26,22 @@ public static class BrowseEndpoints
             .Select(g => new { g.Key.VariantId, g.Key.StoreId, g.Key.Sale, In = g.Sum(m => m.Qty > 0 ? m.Qty : 0), Out = g.Sum(m => m.Qty < 0 ? -m.Qty : 0) }).ToListAsync())
             .GroupBy(m => (m.VariantId, m.StoreId)).Select(g => new Moves(g.Key.VariantId, g.Key.StoreId, g.Where(m => !m.Sale).Sum(m => m.In), g.Where(m => m.Sale).Sum(m => m.Out - m.In), g.Where(m => !m.Sale).Sum(m => m.Out)))];
 
+    /// <summary>Only the items that are low, out or high. Anything else in <paramref name="show"/> leaves the list as it is.</summary>
+    private static IQueryable<Variant> OfLevel(IQueryable<Variant> query, Db db, string? show, Guid? store, Limits limits)
+    {
+        var (low, high) = (limits.Low, limits.High);
+        var kept = query.Where(v => v.Product!.Kind == "standard");
+        return show switch
+        {
+            // An item that was never kept here is not low here, whatever its reorder level.
+            "low" => kept.Where(v => (v.ReorderPoint > 0 && db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store)) && db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= v.ReorderPoint)
+                || db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand < low)),
+            "high" => kept.Where(v => high > 0 && db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand > high)),
+            "out" => kept.Where(v => db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= 0),
+            _ => query,
+        };
+    }
+
     public static void Map(RouteGroupBuilder api)
     {
         // "Has anything changed?" Open pages ask this every few seconds, so it reads nothing from the tables. As text, because it is too long for a number in a browser.
@@ -40,15 +56,8 @@ public static class BrowseEndpoints
             var query = db.Variants.AsNoTracking().Matching(db, q, by).Where(v => show == "off" ? !v.Active || !v.Product!.Active : v.Active && v.Product!.Active);
             if (categoryId is { } dept) query = query.Where(v => v.Product!.CategoryId == dept);
             if (show == "flagged") query = query.Where(v => v.Flagged);
-            if (show is "low" or "out") query = query.Where(v => v.Product!.Kind == "standard");
-            if (show == "low")
-            {
-                var low = (await settings.Limits()).Low;
-                // An item that was never kept here is not low here, whatever its reorder level.
-                query = query.Where(v => (v.ReorderPoint > 0 && db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store)) && db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= v.ReorderPoint)
-                    || db.StockLevels.Any(l => l.VariantId == v.Id && (store == null || l.StoreId == store) && l.OnHand < low));
-            }
-            if (show == "out") query = query.Where(v => db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) <= 0);
+            var limits = await settings.Limits();
+            query = OfLevel(query, db, show, store, limits);
             Expression<Func<Variant, object?>> order = sort switch
             {
                 "code" => v => v.Sku,
@@ -88,6 +97,16 @@ public static class BrowseEndpoints
             }).ToListAsync();
             var ids = rows.Select(r => r.Id).ToList();
             var moves = (await Moved(db.StockMoves.AsNoTracking().Where(m => ids.Contains(m.VariantId) && (store == null || m.StoreId == store)))).ToLookup(m => m.Item);
+            // Low, critical or too much, store by store. With several stores in one line the worst one is told, and where it is.
+            var levels = (await (from l in db.StockLevels.AsNoTracking() join s in db.Stores on l.StoreId equals s.Id
+                                 where ids.Contains(l.VariantId) && s.Active && (store == null || l.StoreId == store) orderby s.Code select new { l.VariantId, s.Code, l.OnHand }).ToListAsync()).ToLookup(l => l.VariantId);
+            string[] worst = ["out", "critical", "low", "high", ""];
+            var marks = rows.Where(r => r.Kind == "standard").Select(r =>
+            {
+                var each = levels[r.Id].Select(l => (l.Code, Mark: limits.Mark(l.OnHand, r.ReorderPoint))).ToList();
+                var mark = each.Count == 0 ? "out" : worst.First(m => each.Any(x => x.Mark == m));
+                return new { r.Id, Mark = mark, Where = each.All(x => x.Mark == mark) ? "" : string.Join(", ", each.Where(x => x.Mark == mark).Select(x => x.Code)) };
+            }).Where(m => m.Mark != "").ToList();
             // What sold this year (YTDTOTAL and YTDGROSS), only for the rows asked for.
             var january = new DateOnly(clock.GetUtcNow().Year, 1, 1);
             var sold = await (from l in db.SaleLines.AsNoTracking()
@@ -95,7 +114,16 @@ public static class BrowseEndpoints
                               where ids.Contains(l.VariantId) && !s.Voided && s.BusinessDate >= january && (store == null || s.StoreId == store)
                               group l by l.VariantId into g
                               select new { g.Key, Qty = g.Sum(l => l.Qty), Gross = g.Sum(l => l.Total - l.Tax) }).ToDictionaryAsync(g => g.Key);
-            return new { Total = total, Rows = rows, Years = sold.Values.Select(g => new { Id = g.Key, g.Qty, g.Gross }), Moves = moves.Select(g => new { Id = g.Key, Added = g.Sum(m => m.Added), Sold = g.Sum(m => m.Sold) }) };
+            return new { Total = total, Rows = rows, Years = sold.Values.Select(g => new { Id = g.Key, g.Qty, g.Gross }), Moves = moves.Select(g => new { Id = g.Key, Added = g.Sum(m => m.Added), Sold = g.Sum(m => m.Sold) }), Marks = marks };
+        }).Needs(viewers);
+
+        // How many items the Low, Out of stock and High buttons above the list would show.
+        api.MapGet("/inventory/levels", async (Guid? storeId, Db db, Current me, SettingsStore settings) =>
+        {
+            var store = me.StoreFilter(storeId);
+            var limits = await settings.Limits();
+            Task<int> Count(string show) => OfLevel(db.Variants.AsNoTracking().Where(v => v.Active && v.Product!.Active), db, show, store, limits).CountAsync();
+            return new { Low = await Count("low"), Out = await Count("out"), High = await Count("high") };
         }).Needs(viewers);
 
         // "Check stock": scan or type any of an item's codes, and see how many came in, how many were sold and how many are left.

@@ -6,6 +6,7 @@ import { Barcode } from '../lib/barcode'
 import { Group, LEVELS, PhotoBox } from '../lib/client'
 import { count, dateTime, day, money, percent, plural, qty, rs } from '../lib/format'
 import type { GridCol } from '../lib/grid'
+import type { Mark } from '../lib/levels'
 import { useSearchParams } from '../lib/nav'
 import { Btn, Check, Confirm, Empty, Field, IntBox, ItemPicker, itemName, MoneyBox, Notice, PAGE, Pager, PercentBox, QtyBox, Table, Tag, usePrint, useToast, useTry } from '../lib/ui'
 import { CategorySelect, type Category } from './category'
@@ -16,7 +17,7 @@ import { LabelDialog, PriceDialog, type LabelItem } from './labels'
 import { KitBox, NewItem, rateName, useTaxInside, type Rate } from './NewItem'
 import { PiecesDone } from './Pieces'
 import { useSession } from './session'
-import { AddStock, flagTag, moveName, statusTag } from './Stock'
+import { AddStock, flagTag, markTag, moveName, statusTag } from './Stock'
 import { allRows, Browse, CloseTool, commonTools, HelpBox, ListSheet, RecordWindow, SaveBar, saveCsv, useRecord, useSheet, type Flagged, type Sheet } from './window'
 
 // The INVENTORY window: Browse, Detail, Sales, Pricing, Ordering, Notes, Matrix, Kit and Special, as Retail Plus has them,
@@ -25,19 +26,19 @@ import { allRows, Browse, CloseTool, commonTools, HelpBox, ListSheet, RecordWind
 type Row = Flagged & {
   productId: string; name: string; sku: string; barcode: string | null; label: string; kind: string; serviceType: string; serialized: boolean; soldByWeight: boolean; unit: string; subCategory: string; caseQty: number; bin: string; price: number; price2: number; price3: number; price4: number
   break2: number; break3: number; break4: number; reorderPoint: number; reorderQty: number; baseStock: number; shipWeight: number; commissionType: string; commission: number; maxCommission: number; updatedAt: string | null; active: boolean; sizes: number; dept: string; deptColour: string; supplier: string | null; supplierCode: string | null
-  taxNumber: number; taxBp: number; onHand: number; cost: number | null; avgCost: number | null; epcs: number; epc: string | null; onOrder: number; customerOrders: number; substitute: string | null; tagAlong: string | null; parent: string | null; photo: string | null; year?: { qty: number; gross: number }; moved?: { added: number; sold: number }
+  taxNumber: number; taxBp: number; onHand: number; cost: number | null; avgCost: number | null; epcs: number; epc: string | null; onOrder: number; customerOrders: number; substitute: string | null; tagAlong: string | null; parent: string | null; photo: string | null; year?: { qty: number; gross: number }; moved?: { added: number; sold: number }; mark?: { mark: Mark; where: string }
 }
-type Answer = { total: number; rows: Row[]; years: { id: string; qty: number; gross: number }[]; moves: { id: string; added: number; sold: number }[] }
+type Answer = { total: number; rows: Row[]; years: { id: string; qty: number; gross: number }[]; moves: { id: string; added: number; sold: number }[]; marks: { id: string; mark: Mark; where: string }[] }
 type Figures = { id: string; onHand: number; avgCost: number | null; onOrder: number; orderedOn: string | null; lastShipment: string | null; lastReceived: number | null; lastSupplier: string | null; lastSold: string | null; customerOrders: number; months: { month: number; qty: number; gross: number }[]; year: number; yearQty: number; yearGross: number; lastYearQty: number; lastYearGross: number }
 
 const q0 = (n: number) => (n ? qty(n) : ''), m0 = (n: number | null) => (n ? money(n) : '')
 const commissionText = (type: string, n: number) => (!type ? '' : type === 'fixed' ? money(n) : `${percent(n)} of ${type}`)
-/** The picture, the three codes, and what was sold and is left. Then the columns in the order Retail Plus browses them. */
+const EPC_COL: GridCol<Row> = { key: 'epc', head: 'EPC', w: 262, sort: false, cell: (r) => (r.epc ? <span className="mono">{r.epc}{r.epcs > 1 && ` +${count(r.epcs - 1)}`}</span> : r.kind !== 'standard' || r.soldByWeight ? <span className="muted">—</span> : r.onHand >= 1000 ? <span className="short">none yet</span> : '') }
+/** The picture, the codes, what was sold and is left, and whether that is low or too much. Then the columns in the order Retail Plus browses them. */
 const cols = (zone: string, cost: boolean, taxInside: boolean): GridCol<Row>[] => [
   { key: 'photo', head: 'Photo', w: 56, mid: true, sort: false, cell: (r) => <Thumb id={r.productId} at={r.photo} name={r.name} colour={r.deptColour} /> }, { key: 'name', head: 'Description', w: 210, cell: (r) => r.name }, { key: 'size', head: 'Size', w: 92, cell: (r) => r.label },
   { key: 'code', head: 'SKU', w: 118, cell: (r) => <span className="mono">{r.sku}</span> }, { key: 'barcode', head: 'Barcode', w: 128, cell: (r) => <span className="mono">{r.barcode}</span> },
-  { key: 'epc', head: 'EPC', w: 262, sort: false, cell: (r) => (r.epc ? <span className="mono">{r.epc}{r.epcs > 1 && ` +${count(r.epcs - 1)}`}</span> : r.kind !== 'standard' || r.soldByWeight ? <span className="muted">—</span> : r.onHand >= 1000 ? <span className="short">none yet</span> : '') },
-  { key: 'sold', head: 'Sold', w: 72, n: true, sort: false, cell: (r) => (r.kind !== 'standard' ? '' : qty(r.moved?.sold ?? 0)) }, { key: 'stock', head: 'In Stock', w: 84, n: true, cell: (r) => (r.kind !== 'standard' ? '' : <b className={r.onHand <= 0 ? 'short' : ''}>{qty(r.onHand)}</b>) },
+  { key: 'sold', head: 'Sold', w: 72, n: true, sort: false, cell: (r) => (r.kind !== 'standard' ? '' : qty(r.moved?.sold ?? 0)) }, { key: 'stock', head: 'In Stock', w: 84, n: true, cell: (r) => (r.kind !== 'standard' ? '' : <b className={r.onHand <= 0 ? 'short' : ''}>{qty(r.onHand)}</b>) }, { key: 'level', head: 'Level', w: 118, sort: false, cell: (r) => (r.mark ? markTag(r.mark.mark, r.mark.where) : r.kind === 'standard' && <Tag kind="good">OK</Tag>) }, EPC_COL,
   { key: 'dept', head: 'Dept', w: 130, cell: (r) => <span className="dept" style={{ ['--c' as string]: r.deptColour }}>{r.dept}</span> },
   { key: 'caseQty', head: 'Case Qty', w: 82, n: true, sort: false, cell: (r) => q0(r.caseQty) }, ...(cost ? [{ key: 'cost', head: 'Cost', w: 88, n: true, cell: (r: Row) => m0(r.cost) }] : []), { key: 'type', head: 'Item Type', w: 92, sort: false, cell: (r) => typeOf(r) }, { key: 'category', head: 'Category', w: 112, cell: (r) => r.subCategory },
   ...(cost ? [{ key: 'avg', head: 'Avg. Cost', w: 88, n: true, sort: false, cell: (r: Row) => m0(r.avgCost) }] : []), { key: 'price', head: 'Regular Price', w: 108, n: true, cell: (r) => <b>{money(r.price)}</b> }, { key: 'p2', head: 'Level 2', w: 84, n: true, sort: false, cell: (r) => m0(r.price2) }, { key: 'p3', head: 'Level 3', w: 84, n: true, sort: false, cell: (r) => m0(r.price3) }, { key: 'p4', head: 'Level 4', w: 84, n: true, sort: false, cell: (r) => m0(r.price4) },
@@ -48,7 +49,7 @@ const cols = (zone: string, cost: boolean, taxInside: boolean): GridCol<Row>[] =
   { key: 'bin', head: 'Location', w: 104, cell: (r) => r.bin }, { key: 'updated', head: 'Last Update', w: 124, cell: (r) => r.updatedAt && dateTime(r.updatedAt, zone) }, { key: 'weight', head: 'Ship Weight', w: 98, n: true, sort: false, cell: (r) => q0(r.shipWeight) }, { key: 'comm', head: 'Commission', w: 124, sort: false, cell: (r) => commissionText(r.commissionType, r.commission) },
   { key: 'max', head: 'Max. Comm.', w: 92, n: true, sort: false, cell: (r) => m0(r.maxCommission) }, { key: 'tx1', head: 'Tax 1', w: 64, mid: true, sort: false, cell: (r) => (r.taxBp && r.taxNumber !== 2 ? 'Yes' : '') }, { key: 'tx2', head: 'Tax 2', w: 64, mid: true, sort: false, cell: (r) => (r.taxBp && r.taxNumber === 2 ? 'Yes' : '') }]
 
-const withFigures = (d: Answer): Row[] => d.rows.map((r) => ({ ...r, year: d.years.find((y) => y.id === r.id), moved: d.moves.find((m) => m.id === r.id) }))
+const withFigures = (d: Answer): Row[] => d.rows.map((r) => ({ ...r, year: d.years.find((y) => y.id === r.id), moved: d.moves.find((m) => m.id === r.id), mark: d.marks.find((m) => m.id === r.id) }))
 
 type Tab = 'browse' | 'detail' | 'sales' | 'pricing' | 'ordering' | 'notes' | 'matrix' | 'kit' | 'special' | 'epc'
 type Open = 'new' | 'clone' | 'del' | 'help' | 'stock' | 'prices' | 'check' | 'import' | null
@@ -59,7 +60,7 @@ export default function Inventory() {
   const [params] = useSearchParams()
   const may = can('products'), seesCost = can('cost')
   const sheet = useMemo<Sheet<Row>>(() => ({ path: '/inventory', kind: 'items', cols: cols(zone, seesCost, taxInside), sort: 'name', mayFlag: can('products', 'stock', 'purchasing'), name: ['item', 'items'], extra: { storeId: store || undefined }, shape: withFigures as never,
-    by: [['', 'Anything'], ['sku', 'SKU'], ['barcode', 'Barcode'], ['name', 'Descrip'], ['dept', 'Dept'], ['supplier', 'Supplier'], ['epc', 'EPC']], show: [['', 'All items'], ['flagged', 'Only ticked'], ['low', 'Only at the reorder point'], ['out', 'Only out of stock'], ['off', 'Only deleted']] }), [zone, seesCost, store, taxInside]) // eslint-disable-line
+    by: [['', 'Anything'], ['sku', 'SKU'], ['barcode', 'Barcode'], ['name', 'Descrip'], ['dept', 'Dept'], ['supplier', 'Supplier'], ['epc', 'EPC']], show: [['', 'All items'], ['flagged', 'Only ticked'], ['low', 'Only running low'], ['out', 'Only out of stock'], ['high', 'Only high'], ['off', 'Only deleted']] }), [zone, seesCost, store, taxInside]) // eslint-disable-line
   const [tab, setTab] = useState<Tab>(() => (TABS.some(([k]) => k === params.get('tab')) ? (params.get('tab') as Tab) : 'browse'))
   const s = useSheet<Row>(sheet, { q: params.get('q') ?? '', by: params.get('by') ?? '', show: params.get('show') ?? '' }, tab === 'browse')
   const [open, setOpen] = useState<Open>(params.get('add') === 'item' && may ? 'new' : params.get('check') ? 'check' : null)
@@ -74,6 +75,7 @@ export default function Inventory() {
   const say = useToast()
   const run = useTry()
   const here = s.current
+  const { data: levels } = useLiveApi<{ low: number; out: number; high: number }>('/inventory/levels' + query({ storeId: store }))
   useEffect(() => { if (!rec.dirty && here) setVid(here.id) }, [here?.id]) // eslint-disable-line
   const go = (i: number) => { if (rec.dirty) say('Save or undo the changes first.', true); else s.setAt(i) }
   const common = commonTools(s, { locked: rec.dirty, onFind: () => { setTab('browse'); setTimeout(() => document.querySelector<HTMLInputElement>('.look-for input')?.focus()) }, onHelp: () => setOpen('help') })
@@ -119,6 +121,7 @@ export default function Inventory() {
       may && { text: here && !here.active ? 'Put back' : 'Del', icon: here && !here.active ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: !here || rec.dirty, act: () => setOpen('del') },
       common.top, common.bott, common.help]}>
       {tab === 'browse' ? <Browse s={{ ...s, setAt: go }} off={(r) => !r.active} onOpen={() => here && setTab('detail')} empty={s.find.q ? `Nothing matches “${s.find.q}”.` : s.show ? 'Nothing to show here.' : 'No items yet. Press New to add the first one.'}
+        top={levels && <div className="row wrap no-print"><span className="label">Stock level</span><div className="seg levels" role="group" aria-label="Stock level">{([['', 'All items', null, ''], ['low', 'Low', levels.low, 'warn'], ['out', 'Out of stock', levels.out, 'bad'], ['high', 'High', levels.high, 'info']] as const).map(([k, text, n, kind]) => <button key={k} type="button" aria-pressed={s.show === k} onClick={() => s.setShow(k)}>{text}{n !== null && <Tag kind={n ? kind : ''}>{count(n)}</Tag>}</button>)}</div></div>}
         foot={here && here.kind === 'standard' && can('stock') && !here.soldByWeight && here.epcs * 1000 < here.onHand ? <span className="row wrap"><span className="short">{plural(Math.floor(here.onHand / 1000) - here.epcs, 'piece')} of {here.name} without an EPC</span><Btn size="small" icon={<Nfc size={15} />} onClick={() => setTab('epc')}>Give EPCs</Btn></span> : undefined} />
         : <div className="record">{rec.error && !f && <Notice kind="bad">{rec.error}</Notice>}
           {!ctx ? !rec.error && <div className="loading" /> : <>
@@ -137,7 +140,7 @@ export default function Inventory() {
       {labels && <LabelDialog items={labels} flagged={byFlag} onClose={() => setLabels(null)} />}
       {open === 'help' && <HelpBox title="Inventory" onClose={() => setOpen(null)}>
         <p>Every item has three codes. The <b>SKU</b> is the shop's own code for it, the <b>barcode</b> is what the scanner reads, and each single piece has its own <b>EPC</b> for the RFID reader.</p><p><b>Check stock</b>: scan or type any of the three, and see how many were added, sold and are left.</p>
-        <p><b>Browse</b> lists every item. Click a heading to sort by it. Type in <b>Look For</b> and choose with <b>Find By</b> what to look in: SKU, barcode, description, dept, supplier or EPC. Enter or a double-click opens the item.</p><p><b>Select</b>: tick the box in front of a line. Labels, and the price change in the Select menu, work on all ticked items together.</p>
+        <p><b>Browse</b> lists every item. Click a heading to sort by it. Type in <b>Look For</b> and choose with <b>Find By</b> what to look in: SKU, barcode, description, dept, supplier or EPC. Enter or a double-click opens the item. The <b>Level</b> column says when an item is low, critical, out of stock or high, and OK when there is enough. The buttons above the list show only those. An admin sets those limits in Admin, Settings.</p><p><b>Select</b>: tick the box in front of a line. Labels, and the price change in the Select menu, work on all ticked items together.</p>
         <p><b>New</b> opens New Item Entry. <b>Clone</b> starts a new item as a copy of this one. <b>Import</b> enters a whole list from Excel, with the pictures. <b>Del</b> takes an item off the lists, but nothing that was sold is lost.</p><p>The <b>EPC</b> tab lists every single piece with its own EPC for the RFID reader.</p><p>Keys: arrows and Page Up/Down move, Enter opens, F2 goes to Look For.</p></HelpBox>}
       {paper}
     </RecordWindow>

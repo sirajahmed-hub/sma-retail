@@ -287,8 +287,21 @@ public class FlagTests(Shop shop) : IClassFixture<Shop>
         Assert.Contains("2 newer sold first", (string)lots[0]["text"]!);
         var notice = (await Notices()).Rows.Single(n => (string?)n["kind"] == "front" && ((string)n["key"]!).Contains(v.ToString()));
         Assert.Contains("Bring the older ones to the front", (string)notice["text"]!);
-        var pieces = (await owner.Get($"/stock/fifo/pieces?storeId={shop.Lahore}&variantId={v}&cameIn={lots[0]["cameIn"]}&expires={lots[0]["expires"]}")).Ok().Body!.AsArray();
-        Assert.Equal(old.Order(), pieces.Select(p => (string)p!["epc"]!));
+        // As a queue: the two new ones went first, the old ones go in front now, and the last new one waits behind them.
+        var order = (await owner.Get($"/stock/fifo/order?storeId={shop.Lahore}&variantId={v}&from={today.AddDays(-5):yyyy-MM-dd}&to={today:yyyy-MM-dd}")).Ok();
+        var here = order["here"]!.AsArray();
+        Assert.Equal([.. old.Order(), young[2]], here.Select(p => (string)p!["epc"]!));
+        Assert.Equal(["front", "front", "front", "behind"], here.Select(p => (string)p!["place"]!));
+        var gone = order["gone"]!.AsArray();
+        Assert.Equal(young[..2].Order(), gone.Select(p => (string)p!["epc"]!));
+        Assert.All(gone, p => Assert.Equal(3000, (long)p!["older"]!));
+        Assert.Equal((4, 2), ((int)order["left"]!, (int)order["sold"]!));
+        // More comes in. What expires sooner stays in front of it, what expires later goes behind.
+        async Task<(long, long)> Older(string? expires) { var a = (await owner.Get($"/stock/fifo/older?storeId={shop.Lahore}&variantId={v}{(expires is null ? "" : "&expires=" + expires)}")).Ok(); return ((long)a["older"]!, (long)a["later"]!); }
+        Assert.Equal((3000, 1000), await Older(Day(100)));
+        Assert.Equal((4000, 0), await Older(Day(300)));
+        Assert.Equal((0, 4000), await Older(Day(10)));
+        Assert.Equal((4000, 0), await Older(null));
         // The batch they came from has fewer, not the one that expires first.
         async Task<(long, long)> Batches() => (await shop.Query<long>("SELECT Remaining FROM Batches WHERE VariantId = @v AND Expires = @e", ("@v", v), ("@e", Day(60))), await shop.Query<long>("SELECT Remaining FROM Batches WHERE VariantId = @v AND Expires = @e", ("@v", v), ("@e", Day(200))));
         Assert.Equal((3000, 1000), await Batches());

@@ -92,7 +92,7 @@ export const flagCol = <T extends Flagged,>(s: { flag: (r: T) => unknown; mayFla
 })
 
 /** The Browse tab: "Look For" at the top, the sheet under it, and a second pane when it is split. */
-export function Browse<T extends Flagged, D extends { total: number }>({ s, onOpen, empty, foot, off }: { s: SheetState<T, D>; onOpen: () => void; empty: ReactNode; foot?: ReactNode; off?: (r: T) => boolean }) {
+export function Browse<T extends Flagged, D extends { total: number }>({ s, onOpen, empty, top, foot, off }: { s: SheetState<T, D>; onOpen: () => void; empty: ReactNode; top?: ReactNode; foot?: ReactNode; off?: (r: T) => boolean }) {
   const { rows, sheet } = s
   const cols = useMemo(() => [flagCol<T>({ flag: s.flag, mayFlag: sheet.mayFlag }), ...sheet.cols].map((c) => ({ ...c, tint: c.key === s.order.sort })), [s.flag, sheet.cols, sheet.mayFlag, s.order.sort])
   const pane = (quiet: boolean) => <Grid paged={sheet.name} label={quiet ? `${sheet.name[1]}, second view` : sheet.name[1]} cols={cols} count={rows.total} row={s.row} at={s.at} onAt={s.setAt} onOpen={onOpen} sort={s.order.sort} desc={s.order.desc} onSort={s.sortBy} need={rows.need} fresh={rows.fresh} quiet={quiet} off={off} empty={rows.loading ? 'Looking…' : empty} />
@@ -104,6 +104,7 @@ export function Browse<T extends Flagged, D extends { total: number }>({ s, onOp
         <div className="grow" onKeyDown={(e) => { const to = gridKey(e.key, s.at, rows.total, ROWS); if (to !== null) { e.preventDefault(); s.setAt(to) } else if (e.key === 'Enter') { e.preventDefault(); onOpen() } }}><SearchBox value={s.find.q} onChange={(q) => s.look({ q })} placeholder={sheet.by.find(([k]) => k === s.find.by)?.[1] ?? 'Anything'} /></div>
         <span className="label">Find By</span><Seg label="Find by" value={s.find.by} onChange={(by) => s.look({ by })} options={sheet.by} />
       </div>
+      {top}
       <div className={'panes fit' + (s.split ? ' two' : '')}>{pane(false)}{s.split && pane(true)}</div>
       {(s.show || foot) && <div className="browse-foot">{s.show && <><span>{sheet.show.find(([k]) => k === s.show)?.[1]}</span><button type="button" className="linkish" onClick={() => s.setShow('')}>Show all</button></>}<span className="grow" />{foot}</div>}
     </div>

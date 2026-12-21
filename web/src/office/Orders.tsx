@@ -9,6 +9,7 @@ import { Btn, Check, Confirm, Empty, Field, FormModal, ItemPicker, itemName, Mon
 import { CategorySelect, type Category } from './category'
 import { PieceRows } from './Pieces'
 import { StoreField, useOneStore, useSession } from './session'
+import { OlderFirst } from './Stock'
 import { Letterhead } from './statement'
 import { CloseTool, HelpBox, RecordWindow, SaveBar } from './window'
 
@@ -201,6 +202,7 @@ function Shipment({ order, onClose, onDone }: { order: Full; onClose: () => void
           <div style={{ width: 110 }}><Field label="Arrived"><QtyBox value={got[l.id].qty} onChange={(n) => put(l.id, { qty: n })} /></Field></div>
           {<><div style={{ width: 160 }}><Field label={l.trackExpiry ? 'Expiry date' : 'Expiry (if any)'}><input type="date" value={got[l.id].expires} onChange={(e) => put(l.id, { expires: e.target.value })} /></Field></div><div style={{ width: 120 }}><Field label="Batch (optional)"><input value={got[l.id].batchNo} onChange={(e) => put(l.id, { batchNo: e.target.value })} /></Field></div></>}
           {pieces(l) > 0 && <Btn icon={<Nfc size={17} />} aria-expanded={entering === l.id} onClick={() => setEntering(entering === l.id ? null : l.id)}>{l.serialized ? `${got[l.id].rows.slice(0, pieces(l)).filter((r) => r.serial.trim()).length} of ${pieces(l)} serial numbers` : got[l.id].from === 'read' ? `${pieces(l) - tagsMissing(got[l.id].rows, pieces(l), 'read')} of ${pieces(l)} tags read` : body(l).make + body(l).pieces.length ? plural(pieces(l), 'EPC') : 'No EPCs'}</Btn>}</div>
+        {!!got[l.id].qty && (!l.trackExpiry || got[l.id].expires) && <OlderFirst storeId={order.storeId} variantId={l.variantId} expires={got[l.id].expires} />}
         {entering === l.id && pieces(l) > 0 && <PieceRows variantId={l.variantId} storeId={order.storeId} n={pieces(l)} from={got[l.id].from} onFrom={(from) => put(l.id, { from })} serialized={l.serialized} rows={got[l.id].rows} onRows={(r) => put(l.id, { rows: r })} />}
       </div>)}
       <div className="stack tight"><Check checked={flag} onChange={setFlag}>Tick these items in Inventory, so their labels can be printed there</Check>{flag && <Check checked={others} onChange={setOthers}>Take the ticks off all other items first</Check>}</div>

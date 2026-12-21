@@ -539,6 +539,7 @@ button.pill:hover { background: var(--frame-on); }
 .grid-row.off { color: var(--ink-3); text-decoration: line-through; }
 /* The marked row is yellow, as in Retail Plus. */
 .grid-row[aria-selected='true'] { background: color-mix(in srgb, var(--mark) 34%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mark-line) 45%, transparent); }
+.grid-row[aria-selected='true'] .tag { background: var(--surface); }
 .grid-row[aria-selected='true'] .tint { background: none; }
 .grid-row .mono { font-size: .83rem; overflow-wrap: normal; }
 .grid-row .tag { padding: 1px 9px; line-height: 1.5; }
@@ -593,6 +594,8 @@ button.pill:hover { background: var(--frame-on); }
 .look-for label { font-weight: 600; white-space: nowrap; }
 .look-for > input { flex: 1; }
 .look-for .search { flex: 1 1 220px; min-width: 200px; max-width: 520px; }
+.levels button { display: inline-flex; align-items: center; gap: 7px; }
+.levels .tag { padding: 0 8px; }
 .look-for .seg { overflow-x: auto; scrollbar-width: none; }
 .doomed { margin: 0; padding: 0; list-style: none; max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
 .doomed li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; padding: 8px 12px; }

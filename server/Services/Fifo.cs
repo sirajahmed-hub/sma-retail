@@ -27,17 +27,17 @@ public static class Fifo
     public const int SoonDays = 30;
 
     /// <summary>What was sold between two dates and what is left now, lot by lot, the oldest of each item first. Items with something to do come first.</summary>
-    public static async Task<List<Lot>> Lots(Db db, Guid? store, DateOnly from, DateOnly to, DateTime now)
+    public static async Task<List<Lot>> Lots(Db db, Guid? store, DateOnly from, DateOnly to, DateTime now, Guid? item = null)
     {
         var stores = await db.Stores.AsNoTracking().ToDictionaryAsync(s => s.Id);
-        var left = await db.RfidTags.AsNoTracking().Where(t => t.Status == "in-stock" && (store == null || t.StoreId == store))
+        var left = await db.RfidTags.AsNoTracking().Where(t => t.Status == "in-stock" && (store == null || t.StoreId == store) && (item == null || t.VariantId == item))
             .GroupBy(t => new { t.StoreId, t.VariantId, t.Expires, t.CreatedAt }).Select(g => new { g.Key.StoreId, g.Key.VariantId, g.Key.Expires, g.Key.CreatedAt, N = g.Count() }).ToListAsync();
         var sold = await (from t in db.RfidTags.AsNoTracking() join s in db.Sales on t.SaleId equals s.Id
-                          where t.Status == "sold" && !s.Voided && s.BusinessDate >= @from && s.BusinessDate <= to && (store == null || s.StoreId == store)
+                          where t.Status == "sold" && !s.Voided && s.BusinessDate >= @from && s.BusinessDate <= to && (store == null || s.StoreId == store) && (item == null || t.VariantId == item)
                           group t by new { s.StoreId, t.VariantId, t.Expires, t.CreatedAt, t.Guessed, s.SoldAt } into g
                           select new { g.Key.StoreId, g.Key.VariantId, g.Key.Expires, g.Key.CreatedAt, g.Key.Guessed, g.Key.SoldAt, N = g.Count() }).ToListAsync();
         var untagged = await (from b in db.Batches.AsNoTracking() join v in db.Variants on b.VariantId equals v.Id
-                              where b.Remaining > 0 && (store == null || b.StoreId == store) && (!v.Product!.TrackRfid || v.Product.Serialized || v.Product.SoldByWeight || v.Product.Kind != "standard")
+                              where b.Remaining > 0 && (store == null || b.StoreId == store) && (item == null || b.VariantId == item) && (!v.Product!.TrackRfid || v.Product.Serialized || v.Product.SoldByWeight || v.Product.Kind != "standard")
                               group b by new { b.StoreId, b.VariantId, b.Expires } into g select new { g.Key.StoreId, g.Key.VariantId, g.Key.Expires, N = g.Sum(b => b.Remaining) }).ToListAsync();
 
         var lots = new Dictionary<(Guid, Guid, DateOnly?, DateOnly?), Lot>();

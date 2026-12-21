@@ -136,6 +136,9 @@ public class RecordsTests(Shop shop)
         // The Inventory window goes by the same rule, for one store and for all of them.
         async Task<(int, int)> Window() => ((int)(await owner.Get($"/inventory?q={Uri.EscapeDataString(name)}&show=low&storeId={shop.Lahore}")).Ok()["total"]!, (int)(await owner.Get($"/inventory?q={Uri.EscapeDataString(name)}&show=low")).Ok()["total"]!);
         Assert.Equal((0, 0), await Window());
+        async Task<(string, string)> Level(string size, Guid? at) => (await owner.Get($"/inventory?q={Uri.EscapeDataString(name)}{(at is null ? "" : "&storeId=" + at)}")).Ok() is var a && (Guid)a["rows"]!.AsArray().Single(r => (string)r!["label"]! == size)!["id"]! is var id
+            && a["marks"]!.AsArray().SingleOrDefault(m => (Guid)m!["id"]! == id) is { } m ? ((string)m["mark"]!, (string)m["where"]!) : ("", "");
+        Assert.Equal((("", ""), ("out", "")), (await Level("Blue", shop.Lahore), await Level("Red", shop.Lahore)));
         // Once the blue one is down to its own reorder level it is low, in the list, the figure and on the home page alike. Sold out, it still is.
         var blue = (Guid)rows.Single(r => (string)r!["label"]! == "Blue")!["id"]!;
         foreach (var taken in new[] { -7_000, -5_000 })
@@ -144,8 +147,21 @@ public class RecordsTests(Shop shop)
             after = (await owner.Get($"/stock/summary?storeId={shop.Lahore}")).Ok();
             Assert.Equal((1, 1L), (await Lines("low"), Up("low")));
             Assert.Equal((1, 1), await Window());
+            Assert.Equal((taken == -7_000 ? "low" : "out", ""), await Level("Blue", shop.Lahore));
             Assert.Equal((long)after["low"]!, (long)(await owner.Get($"/dashboard?storeId={shop.Lahore}")).Ok()["lowStock"]!);
         }
+
+        // With enough in one store and none in the other, the line for all stores says which one it is about. More than 500 is too much.
+        (await owner.Post("/stock/adjust", new { storeId = shop.Islamabad, variantId = blue, qty = 20_000, reason = "Test" })).Ok();
+        var code = await shop.Query<string>("SELECT Code FROM Stores WHERE Id = @s", ("@s", shop.Lahore));
+        Assert.Equal((("out", code), ("", "")), (await Level("Blue", null), await Level("Blue", shop.Islamabad)));
+        (await owner.Post("/stock/adjust", new { storeId = shop.Islamabad, variantId = blue, qty = 481_000, reason = "Test" })).Ok();
+        Assert.Equal(("high", ""), await Level("Blue", shop.Islamabad));
+        Assert.Equal(1, (int)(await owner.Get($"/inventory?q={Uri.EscapeDataString(name)}&show=high&storeId={shop.Islamabad}")).Ok()["total"]!);
+
+        // The buttons above the list count what the list then shows.
+        var counts = (await owner.Get("/inventory/levels")).Ok();
+        foreach (var show in new[] { "low", "out", "high" }) Assert.Equal((int)(await owner.Get("/inventory?take=1&show=" + show)).Ok()["total"]!, (int)counts[show]!);
 
         // Refused stock takes the item with it, so nothing is left half done.
         (await owner.Post("/products", Item(name + " a", 5000, null))).Is(400, "store.needed");

@@ -74,17 +74,44 @@ public static class NoticeEndpoints
             return lots.Select(l => new { l.StoreId, Store = stores[l.StoreId], l.VariantId, items[l.VariantId].Product!.Name, items[l.VariantId].Label, items[l.VariantId].Sku, Place = items[l.VariantId].Bin, items[l.VariantId].Product!.Unit, l.CameIn, l.Expires, l.Sold, l.Left, l.Do, Text = Fifo.Say(l) });
         }).Needs(Perm.Stock, Perm.Purchasing, Perm.Reports);
 
-        // The pieces of one lot, so someone with a handheld can find exactly those.
-        api.MapGet("/stock/fifo/pieces", async (Guid storeId, Guid variantId, DateOnly cameIn, DateOnly? expires, Db db, Current me) =>
+        // One item, piece by piece: what went, the first one first, and what is still here, the ones that go in front first.
+        api.MapGet("/stock/fifo/order", async (DateOnly from, DateOnly to, Guid storeId, Guid variantId, Db db, Current me, TimeProvider clock) =>
         {
             me.NeedStore(storeId);
+            if (to < from || to.DayNumber - from.DayNumber > 800) throw new Refuse("report.dates", "Choose up to two years.");
             var store = await db.Stores.AsNoTracking().FirstAsync(s => s.Id == storeId);
-            var zone = StoreClock.Zone(store.TimeZone);
-            DateTime At(DateOnly d) => TimeZoneInfo.ConvertTimeToUtc(d.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone);
-            var (first, next) = (At(cameIn), At(cameIn.AddDays(1)));
-            return await db.RfidTags.AsNoTracking().Where(t => t.StoreId == storeId && t.VariantId == variantId && t.Status == "in-stock" && t.Expires == expires && t.CreatedAt >= first && t.CreatedAt < next)
-                .OrderBy(t => t.Epc).Take(1000).Select(t => new { t.Epc, t.Serial, t.Flag, t.LastSeenAt, Made = t.Made && t.LastSeenAt == null, Reader = db.RfidReaders.Where(r => r.Id == t.LastReaderId).Select(r => r.Name).FirstOrDefault() }).ToListAsync();
+            var lots = await Fifo.Lots(db, storeId, from, to, clock.GetUtcNow().UtcDateTime, variantId);
+            var at = lots.Select((l, i) => (Key: (l.CameIn, l.Expires), I: i)).ToDictionary(x => x.Key, x => x.I);
+            int Lot(DateTime came, DateOnly? expires) => at.GetValueOrDefault((store.DateAt(came), expires), int.MaxValue);
+            var front = lots.FindIndex(l => l.Left > 0 && l.Do != "expired");
+            var here = await db.RfidTags.AsNoTracking().Where(t => t.StoreId == storeId && t.VariantId == variantId && t.Status == "in-stock")
+                .Select(t => new { t.Epc, t.Serial, t.Flag, t.CreatedAt, t.Expires, t.LastSeenAt, Made = t.Made && t.LastSeenAt == null, Reader = db.RfidReaders.Where(r => r.Id == t.LastReaderId).Select(r => r.Name).FirstOrDefault() }).ToListAsync();
+            var gone = await (from t in db.RfidTags.AsNoTracking() join s in db.Sales on t.SaleId equals s.Id
+                              where t.VariantId == variantId && t.Status == "sold" && !s.Voided && s.StoreId == storeId && s.BusinessDate >= @from && s.BusinessDate <= to
+                              select new { t.Epc, t.Serial, t.CreatedAt, t.Expires, t.Guessed, s.SoldAt, s.ReceiptNo }).ToListAsync();
+            return new
+            {
+                Left = here.Count, Sold = gone.Count,
+                Here = here.Select(t => (T: t, I: Lot(t.CreatedAt, t.Expires))).OrderBy(x => x.I).ThenBy(x => x.T.Epc, StringComparer.Ordinal).Take(2000)
+                    .Select(x => new { x.T.Epc, x.T.Serial, x.T.Flag, CameIn = store.DateAt(x.T.CreatedAt), x.T.Expires, x.T.LastSeenAt, x.T.Made, x.T.Reader, Place = x.I < lots.Count && lots[x.I].Do == "expired" ? "expired" : x.I == front ? "front" : "behind" }),
+                // Older is how many older pieces lay there when this one went, and still do.
+                Gone = gone.OrderBy(t => t.SoldAt).ThenBy(t => Lot(t.CreatedAt, t.Expires)).ThenBy(t => t.Epc, StringComparer.Ordinal).Take(2000)
+                    .Select(t => new { t.Epc, t.Serial, t.SoldAt, Receipt = t.ReceiptNo, CameIn = store.DateAt(t.CreatedAt), t.Expires, t.Guessed, Older = t.Guessed ? 0 : lots.Take(Math.Min(lots.Count, Lot(t.CreatedAt, t.Expires))).Where(l => l.Left > 0 && l.Since < t.SoldAt).Sum(l => l.Left) }),
+            };
         }).Needs(Perm.Stock, Perm.Purchasing, Perm.Reports);
+
+        // Asked before new stock goes on the shelf: how many are there already, and which of those stay in front of it.
+        api.MapGet("/stock/fifo/older", async (Guid storeId, Guid variantId, DateOnly? expires, Db db, Current me) =>
+        {
+            me.NeedStore(storeId);
+            var there = Math.Max(0, await db.StockLevels.Where(l => l.StoreId == storeId && l.VariantId == variantId).Select(l => l.OnHand).FirstOrDefaultAsync());
+            var batches = await db.Batches.AsNoTracking().Where(b => b.StoreId == storeId && b.VariantId == variantId && b.Remaining > 0).Select(b => new { b.Expires, b.Remaining }).ToListAsync();
+            // The same order as in the report: by expiry date when every piece has one, otherwise by the day it came in.
+            var later = expires is { } e && batches.Sum(b => b.Remaining) >= there ? Math.Min(there, batches.Where(b => b.Expires > e).Sum(b => b.Remaining)) : 0;
+            var since = there == 0 ? null : await db.RfidTags.Where(t => t.StoreId == storeId && t.VariantId == variantId && t.Status == "in-stock").MinAsync(t => (DateTime?)t.CreatedAt);
+            var store = await db.Stores.AsNoTracking().FirstAsync(s => s.Id == storeId);
+            return new { Older = there - later, Later = later, Since = since is { } day ? store.DateAt(day) : (DateOnly?)null };
+        }).Needs(Perm.Stock, Perm.Purchasing, Perm.Rfid);
     }
 
     private static string Full(string name, string label) => label == "" ? name : $"{name}, {label}";

@@ -148,7 +148,7 @@ Inventory, Clients, Suppliers, Orders and Invoices work like the windows of Reta
 |---|---|
 | Not paid | An item went past a door reader without being paid. It also sounds the alarm. |
 | None left, Critical, Low | Nothing left, fewer than 3, fewer than 10. An item with its own reorder level is also low at that level. |
-| Too much | More than 500 in one store. |
+| High | More than 500 in one store. |
 | Expired, Expires soon | Past the date, or within 30 days of it. |
 | Older left behind | Newer pieces were sold while older ones stayed on the shelf. |
 
@@ -271,7 +271,9 @@ What customers put back somewhere else keeps flag 0. At the end of the day, open
 
 ### Old and new stock (FIFO)
 
-Stock, **Old and new stock** shows for each item which pieces came in when, when they expire, how many of each were sold and how many are left. If newer pieces were sold while older ones stayed, it says to bring the older ones to the front. Press a line to see their EPCs, to find them with a handheld. **Print for the staff** prints the whole list. It is exact for pieces that were read at the till or the door. For pieces sold by barcode only, the oldest are taken as sold.
+Stock, **Old and new stock** shows for each item which pieces came in when, when they expire, how many of each were sold and how many are left. If newer pieces were sold while older ones stayed, it says to bring the older ones to the front. Press a line to see the item as a queue: what went first, what to put in front now, and what to keep behind, piece by piece with its EPC, to find it with a handheld. A piece that was sold while older ones were still there is marked "Too early". **Print for the staff** prints the whole list. It is exact for pieces that were read at the till or the door. For pieces sold by barcode only, the oldest are taken as sold.
+
+When new stock is added or a shipment is posted, the window says how many older ones are there already, and whether the new ones go behind them or, when they expire sooner, in front.
 
 From then on:
 

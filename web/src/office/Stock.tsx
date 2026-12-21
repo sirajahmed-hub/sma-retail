@@ -13,7 +13,7 @@ import { Tile } from './tile'
 import { NewItem } from './NewItem'
 import { MadeTag, PiecesDone, PieceRows } from './Pieces'
 import { epcsIn, MOST, piecesBody, piecesIn, piecesMissing, tagsMissing, type PieceRow, type Source } from '../lib/pieces'
-import { levelMark, type Limits } from '../lib/levels'
+import { levelMark, olderText, type Limits, type Mark } from '../lib/levels'
 
 export default function Stock({ children }: { children: ReactNode }) {
   const { can } = useSession()
@@ -42,10 +42,12 @@ export function Counts() {
 type Level = { id: string; productId: string; photo: string | null; category: string; price: number; storeId: string; store: string; name: string; label: string; sku: string; unit: string; onHand: number; known: boolean; reorderPoint: number; reorderQty: number; expires: string | null; trackRfid: boolean; serialized: boolean; soldByWeight: boolean; bin: string; epcs: number; epc: string | null }
 export const moveName: Record<string, string> = { sale: 'Sold', return: 'Returned', void: 'Void', adjust: 'Adjusted', count: 'Counted', received: 'Received', opening: 'Opening stock', 'transfer-in': 'Transfer in', 'transfer-out': 'Transfer out', case: 'Case opened' }
 
+/** `where` names the stores it is about, when others have enough. */
+export const markTag = (m: Mark, where = '') => m && <Tag kind={m === 'low' ? 'warn' : m === 'high' ? 'info' : 'bad'}>{{ out: 'Out of stock', critical: 'Critical', low: 'Low', high: 'High' }[m]}{where && `, ${where}`}</Tag>
+
 function levelTag(r: Level, limits: Limits) {
   if (r.onHand < 0) return <Tag kind="bad">Below zero</Tag>
-  const m = levelMark(r.onHand, r.reorderPoint, limits, r.known)
-  return m && <Tag kind={m === 'low' ? 'warn' : m === 'high' ? 'info' : 'bad'}>{{ out: 'Out of stock', critical: 'Critical', low: 'Low', high: 'Too much' }[m]}</Tag>
+  return markTag(levelMark(r.onHand, r.reorderPoint, limits, r.known))
 }
 
 function Levels() {
@@ -72,7 +74,7 @@ function Levels() {
         {sum.value !== null && <Tile icon={<Coins size={20} />} tone="plain" label="Stock value" value={rsShort(sum.value)} note="What you paid for it" />}</div>}
       <div className="filters"><FindBox q={q} by={by} onFind={(q, by) => { find({ q, by }); setPage(0) }} />
         <CategorySelect label="Department" all="All departments" value={categoryId} onChange={(id) => { setCategory(id); setPage(0) }} categories={categories} />
-        <Seg label="Show" value={show} onChange={(s) => { setPage(0); setParams(s ? { show: s } : {}) }} options={[['', 'All'], ['in', 'In stock'], ['low', 'Running low'], ['out', 'Out of stock'], ['high', 'Too much'], ['expiring', 'Expiring'], ['negative', 'Below zero']]} /></div>
+        <Seg label="Show" value={show} onChange={(s) => { setPage(0); setParams(s ? { show: s } : {}) }} options={[['', 'All'], ['in', 'In stock'], ['low', 'Running low'], ['out', 'Out of stock'], ['high', 'High'], ['expiring', 'Expiring'], ['negative', 'Below zero']]} /></div>
       <section className="card"><Table rows={data?.rows} loading={loading} error={error} rowKey={(r) => r.id + r.storeId} onRow={setOpen} empty={q ? `Nothing matches “${q}”.` : show || categoryId ? 'Nothing to show here.' : 'No items yet. Press New item to add the first one.'} cols={[
         { head: 'SKU', cell: (r) => <span className="mono">{r.sku}</span> }, { head: 'Description', cell: (r) => <ItemCell id={r.productId} photo={r.photo} name={itemName(r)} sub={r.bin && `Place: ${r.bin}`} category={r.category} categories={categories} /> }, { head: 'Department', cell: (r) => <CategoryTag name={r.category} categories={categories} /> }, ...(stores.length > 1 && !store ? [{ head: 'Store', cell: (r: Level) => r.store }] : []),
         { head: '', cell: (r) => <span className="row wrap" style={{ gap: 5 }}>{levelTag(r, data!.limits)}{r.expires && (r.expires < today ? <Tag kind="bad">Expired {day(r.expires)}</Tag> : <Tag>Expires {day(r.expires)}</Tag>)}</span> },
@@ -116,6 +118,7 @@ export function AddStock({ first, onClose }: { first?: Item; onClose: () => void
           {!serialized && !item.soldByWeight && can('rfid') && !n && <div className="card pad row wrap"><Nfc size={22} aria-hidden /><span className="grow"><b>Did the company put RFID tags on them?</b><br /><span className="small muted">Read the tags. Each piece keeps its own EPC, and they are counted for you.</span></span><Btn look="primary" onClick={() => setReading(true)}>Read the tags</Btn></div>}
           <Field label={`How many to add (${item.unit})`}><QtyBox key={item.id} autoFocus value={n} onChange={setN} /></Field>
           <Dates need={item.trackExpiry} value={dates} onChange={setDates} />
+          {(!item.trackExpiry || dates.expires) && <OlderFirst storeId={storeId} variantId={item.id} expires={dates.expires} />}
           {serialized && !!n && !pieces && <Notice kind="warn">Type a whole number. Each piece has its own serial number.</Notice>}
           {pieces > 0 && <PieceRows variantId={item.id} storeId={storeId} n={pieces} from={from} onFrom={setFrom} serialized={serialized} rows={rows} onRows={setRows} />}
           <Field label="Reason" help="Kept on record with your name."><input list="add-reasons" value={reason} onChange={(e) => setReason(e.target.value)} /></Field><datalist id="add-reasons">{['New stock', 'Found', 'Entered wrongly before'].map((r) => <option key={r} value={r} />)}</datalist></>}
@@ -134,6 +137,13 @@ function Dates({ need, value, onChange }: { need: boolean; value: typeof noDates
       {value.expires && value.expires < today && <Notice kind="warn">This date is past. The tills will refuse these pieces.</Notice>}
     </>
   )
+}
+
+/** Said before new stock goes on the shelf, so the older pieces do not end up behind it. */
+export function OlderFirst({ storeId, variantId, expires }: { storeId: string; variantId: string; expires: string }) {
+  const { data } = useApi<{ older: number; later: number; since: string | null }>(storeId ? '/stock/fifo/older' + query({ storeId, variantId, expires }) : null)
+  const text = data && olderText(data)
+  return text ? <Notice>{text}</Notice> : null
 }
 
 function Moves({ level, onClose, onChanged, onEdit }: { level: Level; onClose: () => void; onChanged: () => void; onEdit?: () => void }) {
@@ -631,6 +641,7 @@ function LinkDialog({ add, first, at, onClose }: { add: boolean; first?: Item; a
           : <><div className="row between"><div><div className="strong">{itemName(item)}</div><div className="small muted">{item.sku}{stores.length > 1 && `, ${stores.find((s) => s.id === storeId)?.name}`}</div></div>{!first && <Btn size="small" disabled={saving > 0} onClick={() => pick(null)}>Another product</Btn>}</div>
             {add && <Dates need={item.trackExpiry} value={dates} onChange={setDates} />}
             {dateless ? <Notice>Type the expiry date that is printed on them. Then read the tags.</Notice> : <>
+              {add && <OlderFirst storeId={storeId} variantId={item.id} expires={dates.expires} />}
               <div className="grid3"><div><div className="label">{add ? 'Added now' : 'Linked now'}</div><div className="num" style={{ fontSize: '1.9rem', fontWeight: 700 }}>{count(ok)}</div></div><div><div className="label">In stock</div><div className="num" style={{ fontSize: '1.9rem', fontWeight: 700 }}>{qty(item.onHand + (add ? ok * 1000 : 0))}</div></div>
                 <Field label="How many came?"><QtyBox placeholder="Optional, to check" value={sent} onChange={setSent} /></Field></div>
               {!!sent && (left > 0 ? <Notice>{plural(left, 'piece')} not read yet.</Notice> : left < 0 ? <Notice kind="warn">{plural(-left, 'more piece was', 'more pieces were')} read than came. Check that no other box is in range.</Notice> : <Notice kind="good">{`All ${count(ok)} are read.`}</Notice>)}
