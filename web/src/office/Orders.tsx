@@ -191,7 +191,7 @@ function Shipment({ order, onClose, onDone }: { order: Full; onClose: () => void
   const put = (id: string, p: Partial<(typeof got)[string]>) => setGot((g) => ({ ...g, [id]: { ...g[id], ...p } }))
   const value = due.reduce((s, l) => s + Math.round(((got[l.id].qty ?? 0) * l.unitCost) / 1000), 0)
   return (
-    <FormModal title={`POST SHIPMENT, order ${order.number}`} action="Post Shipment" look="gold" width={880} onClose={onClose} disabled={!invoice.trim() || !!missing || !!dateless || !!unread} save={async () => {
+    <FormModal title={`POST SHIPMENT, order ${order.number}`} action="Post Shipment" look="primary" width={880} onClose={onClose} disabled={!invoice.trim() || !!missing || !!dateless || !!unread} save={async () => {
       const r = await api<{ status: string; epcs: number }>(`/orders/${order.id}/receive`, { body: { invoice, due: pay || null, extra: extra ?? 0, flag, unflagOthers: flag && others, lines: due.filter((l) => got[l.id].qty).map((l) => ({ lineId: l.id, qty: got[l.id].qty, batchNo: got[l.id].batchNo, expires: got[l.id].expires || null, ...body(l) })) } })
       say(`${r.status === 'received' ? 'All received.' : 'Received. The rest is still on order.'}${r.epcs ? ` ${plural(r.epcs, 'EPC')} saved.` : ''}`); onDone() }}>
       <div className="grid2"><Field label="Supplier's invoice number"><input data-first="" maxLength={60} value={invoice} onChange={(e) => setInvoice(e.target.value)} /></Field><Field label="Pay by"><input type="date" value={pay} onChange={(e) => setPay(e.target.value)} /></Field>

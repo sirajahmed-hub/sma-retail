@@ -152,7 +152,7 @@ function MailLabels({ get, what, onPrint, onClose }: { get: () => Promise<Party[
   )
 }
 
-const Figure = ({ label, value }: { label: string; value: string }) => <div><div className="label">{label}</div><div className="num" style={{ fontSize: '1.3rem', fontWeight: 680 }}>{value}</div></div>
+const Figure = ({ label, value }: { label: string; value: string }) => <div><div className="label">{label}</div><div className="num" style={{ fontSize: '1.3rem', fontWeight: 700 }}>{value}</div></div>
 const Notes = ({ c, put, may }: { c: Client; put: (p: Partial<Client>) => void; may: boolean }) => <Field label="Notes"><textarea className="input" rows={4} maxLength={2000} disabled={!may} value={c.notes ?? ''} onChange={(e) => put({ notes: e.target.value })} /></Field>
 
 function ClientHistory({ full, c, put, may, locked, onChanged, onStatement }: { full: Full; c: Client; put: (p: Partial<Client>) => void; may: boolean; locked: boolean; onChanged: () => void; onStatement: () => void }) {
@@ -168,7 +168,7 @@ function ClientHistory({ full, c, put, may, locked, onChanged, onStatement }: { 
   return (
     <div className="stack wide">
       <div className="figures"><Figure label="Balance due" value={rs(balance)} /><Figure label="Credit limit" value={rs(full.creditLimit ?? 0)} /><Figure label="Can still buy on credit" value={rs(Math.max(0, (full.creditLimit ?? 0) - balance))} /><Figure label="Reward points" value={count(full.points)} />
-        <div className="row wrap">{can('money') && <Btn look="gold" disabled={locked || balance <= 0} onClick={() => setOpen('pay')}>Record a payment</Btn>}{may && <Btn disabled={locked} onClick={() => setOpen('points')}>Change points</Btn>}<Btn icon={<Printer size={17} />} onClick={onStatement}>Statement</Btn></div></div>
+        <div className="row wrap">{can('money') && <Btn look="pay" disabled={locked || balance <= 0} onClick={() => setOpen('pay')}>Record a payment</Btn>}{may && <Btn disabled={locked} onClick={() => setOpen('points')}>Change points</Btn>}<Btn icon={<Printer size={17} />} onClick={onStatement}>Statement</Btn></div></div>
       <div><Seg label="Show" value={tab} onChange={setTab} options={[['sales', 'Invoices and purchases'], ['account', 'Credit and points']]} /></div>
       <section className="card">{tab === 'sales'
         ? <Table what={['sale', 'sales']} rows={full.sales} rowKey={(s) => s.id} off={(s) => s.voided} onRow={can('reports', 'review') ? (s) => setSale(s.id) : undefined} empty="No purchases yet." cols={[{ head: 'Invoice No.', cell: (s) => <b>{s.receiptNo}</b> }, { head: 'Date', cell: (s) => dateTime(s.soldAt, zone) }, { head: 'Items', n: true, cell: (s) => s.items }, { head: '', cell: (s) => (s.voided ? <Tag kind="bad">Void</Tag> : s.kind === 'return' && <Tag kind="info">Return</Tag>) }, { head: 'Total', n: true, cell: (s) => money(s.total) }, { head: 'Still owed', n: true, cell: (s) => (s.due ? <b>{money(s.due)}</b> : '') }]} />
@@ -190,7 +190,7 @@ function SupplierHistory({ id, name, c, put, may, onChanged }: { id: string; nam
   const [pay, setPay] = useState(false)
   return (
     <div className="stack wide">
-      <div className="figures"><Figure label="You owe" value={rs(owed)} /><Figure label="Credit they give you" value={rs(c.creditLimit ?? 0)} /><div className="row">{can('money') && <Btn look="gold" disabled={owed <= 0} onClick={() => setPay(true)}>Record a payment</Btn>}</div></div>
+      <div className="figures"><Figure label="You owe" value={rs(owed)} /><Figure label="Credit they give you" value={rs(c.creditLimit ?? 0)} /><div className="row">{can('money') && <Btn look="pay" disabled={owed <= 0} onClick={() => setPay(true)}>Record a payment</Btn>}</div></div>
       <section className="card"><Table what={['entry', 'entries']} rows={data} loading={loading} error={error} rowKey={(e) => e.id} empty="No invoices or payments yet." cols={[{ head: 'Date', cell: (e) => day(e.date) }, { head: 'What', cell: (e) => <>{e.kind === 'bill' ? 'Invoice' : 'Payment'} {e.reference}</> }, { head: 'Pay by', cell: (e) => e.due && <span style={e.due < today && owed > 0 ? { color: 'var(--red-ink)' } : undefined}>{day(e.due)}</span> }, { head: 'Amount', n: true, cell: (e) => money(e.amount) }]} /></section>
       <Notes c={c} put={put} may={may} />
       {pay && <PaymentDialog title={`Pay ${name}`} owed={owed} reference onClose={() => setPay(false)} save={async (b) => { await api(`/suppliers/${id}/pay`, { body: b }); reload(); again(); onChanged() }} />}

@@ -21,7 +21,7 @@ export function PaymentDialog({ title, owed, reference, how, reason, action = 'R
   const say = useToast()
   const here = accounts?.filter((a) => a.active && (!a.storeId || a.storeId === storeId)) ?? []
   return (
-    <FormModal title={title} action={action} look="gold" width={480} onClose={onClose} disabled={!amount || !accountId || !storeId || (reason && !ref.trim())} save={async () => { await save({ storeId, accountId, amount: amount!, date, method, reference: ref.trim(), note: ref.trim() }); say(reason ? 'Refund recorded' : 'Payment recorded') }}>
+    <FormModal title={title} action={action} look="pay" width={480} onClose={onClose} disabled={!amount || !accountId || !storeId || (reason && !ref.trim())} save={async () => { await save({ storeId, accountId, amount: amount!, date, method, reference: ref.trim(), note: ref.trim() }); say(reason ? 'Refund recorded' : 'Payment recorded') }}>
       <p className="muted">This records {reason ? 'money you gave back' : 'a payment you have made or received'}. It does not move any money itself.</p>
       <div className="grid2"><Field label="Amount"><MoneyBox data-first value={amount} onChange={setAmount} /></Field>
         {how && <Field label="Method"><select value={method} onChange={(e) => setMethod(e.target.value)}>{methods.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>}

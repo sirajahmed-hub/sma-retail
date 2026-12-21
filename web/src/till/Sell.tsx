@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as Press, type ReactNode } from 'react'
-import { Banknote, BadgePercent, CirclePlus, ClipboardList, DoorClosed, DoorOpen, Eraser, HandCoins, History, ListPlus, LogOut, MapPin, MessageSquareText, Minus, MonitorSmartphone, Nfc, NotebookPen, Plus, Receipt as ReceiptIcon, RefreshCw, RotateCcw, Save, ScanBarcode, Search, ShoppingBasket, Sparkles, TicketPercent, Trash2, Undo2, UserRound, UserRoundPen, UserRoundPlus, UserRoundSearch, Wallet, X } from 'lucide-react'
+import { Banknote, BadgePercent, CirclePlus, ClipboardList, DoorClosed, DoorOpen, Eraser, HandCoins, History, ListPlus, LogOut, MapPin, MessageSquareText, Minus, MonitorSmartphone, Nfc, NotebookPen, Plus, Receipt as ReceiptIcon, RefreshCw, RotateCcw, Save, ScanBarcode, Search, ShoppingBasket, LayoutGrid, TicketPercent, Trash2, Undo2, UserRound, UserRoundPen, UserRoundPlus, UserRoundSearch, Wallet, X } from 'lucide-react'
 import { messageOf } from '../lib/api'
 import { cleanEpc } from '../lib/epc'
 import { useNewVersion } from '../lib/offline'
 import { day, money, percent, qty as showQty, rs } from '../lib/format'
 import { Btn, Confirm, Empty, Field, FormModal, Modal, MoneyBox, usePrint, useToast } from '../lib/ui'
-import { CartDiscountDialog, CloseShiftDialog, DoneDialog, DrawerDialog, HeldDialog, HoldDialog, LineDialog, LogOutDialog, OffersDialog, PayDialog, PiecesDialog, ReceiptsDialog, SyncDialog, TagsDialog, TaxDialog, useApproval, WeightDialog } from './dialogs'
+import { AddLyingBtn, CartDiscountDialog, CloseShiftDialog, DoneDialog, DrawerDialog, HeldDialog, HoldDialog, LineDialog, LogOutDialog, OffersDialog, PayDialog, PiecesDialog, ReceiptsDialog, SyncDialog, TagsDialog, TaxDialog, useApproval, WeightDialog } from './dialogs'
 import { AlarmBar } from '../lib/alarm'
 import { CustomerHistory, CustomerOrders, EditCustomer, FindCustomer, ShipToDialog } from './clients'
 import { FindItem, findItems, type Found } from './FindItem'
-import { addressOf, till, useTill, type Good, type Line, type Sold } from './engine'
+import { addressOf, readerTrouble, till, useTill, type Good, type Line, type Sold } from './engine'
 import { ProfileDialog, usesOffice } from './Profile'
 import { Receipt } from './Receipt'
 
@@ -39,6 +39,8 @@ export function Sell() {
   const open = dialog !== null || !!weigh || !!editing || !!choosing || !!instead || !!sold || !!ap.dialog
   const server = s.online && !s.user?.offline
   const newVersion = useNewVersion()
+  const trouble = s.readerLive ? readerTrouble(s.reader, s.till!.name) : null
+  const rfid = !s.readerLive ? 'RFID off' : trouble ? (s.reader!.here ? 'Reader off' : 'No reader') : s.autoTags ? 'RFID on' : 'RFID paused'
   const printSale = useCallback((x: Sold, copy = false) => print(<Receipt sale={x} store={store} business={s.catalog!.settings.business} copy={copy} />), [print, store, s.catalog])
 
   // The keys work on one line: the one that was touched, or else the one that changed last.
@@ -115,7 +117,7 @@ export function Sell() {
   const menus: Record<Menu, Key[]> = {
     main: [
       { key: 'F12', text: 'Exit', icon: <LogOut size={i} />, act: logOut },
-      { key: 'F11', text: 'Special', icon: <Sparkles size={i} />, act: () => setMenu('special') },
+      { key: 'F11', text: 'Special', icon: <LayoutGrid size={i} />, act: () => setMenu('special') },
       { key: 'F2', text: 'Find Item', icon: <Search size={i} />, act: () => find(q.trim()) },
       { key: 'F6', text: 'Delete', icon: <Trash2 size={i} />, act: () => { const g = till.good(chosen!.variantId); till.remove(chosen!.id); say(`${g?.name ?? 'The line'} was taken off`) }, off: !chosen },
       { key: 'F9', text: 'Save', icon: <Save size={i} />, act: () => setDialog(cart.lines.length ? 'hold' : 'held'), off: !ready && !s.held.length, badge: s.held.length },
@@ -165,6 +167,7 @@ export function Sell() {
         e.preventDefault()
         const k = now.current.find((k) => k.key === e.key)
         if (!open && k && !k.off && !e.repeat) k.act()
+        else if (!open && !k && e.key === 'F8' && !e.repeat) setDialog('tags') // the list of tags is one press away from every menu that has no F8
         return
       }
       if (open) return
@@ -206,12 +209,12 @@ export function Sell() {
       <header className="till-top">
         <div className="brand"><img src="/icon.svg" alt="" /><span>{s.till?.name}<small>{store.name}</small></span></div>
         <button className="pill" type="button" onClick={() => setDialog('sync')}><i className={'lamp ' + (s.online ? 'on' : 'off')} />{s.online ? (s.waiting ? `Sending ${s.waiting}` : 'Online') : `Offline${s.waiting ? `, ${s.waiting} to send` : ''}`}{s.refused.length > 0 && `, ${s.refused.length} refused`}</button>
-        <button className="pill" type="button" aria-label={'RFID ' + (s.readerLive ? (s.autoTags ? 'on' : 'paused') : 'off')} onClick={() => setDialog('tags')}><i className={'lamp ' + (s.readerLive ? (s.autoTags ? 'on' : '') : 'off')} /><Nfc size={16} aria-hidden /><span className="hide-m">RFID {s.readerLive ? (s.autoTags ? 'on' : 'paused') : 'off'}</span></button>
+        <button className="pill" type="button" aria-label={'RFID tags. ' + rfid} title={trouble ?? undefined} onClick={() => setDialog('tags')}><i className={'lamp ' + (!s.readerLive || (trouble && (s.reader!.here || s.reader!.at.length)) ? 'off' : !trouble && s.autoTags ? 'on' : '')} /><Nfc size={16} aria-hidden /><span className="hide-m">{rfid}</span></button>
         <span className="grow" />
-        {newVersion && <button className="glass fresh" type="button" title="A new version is ready. The sale in the cart stays." onClick={() => location.reload()}><RefreshCw size={17} />Update</button>}
-        {usesOffice(s.user!.perms) && <a className="glass" href="/" title="Go to the office"><MonitorSmartphone size={17} /><span className="hide-m">Office</span></a>}
-        <button className="glass" type="button" aria-label={`My profile, ${s.user!.fullName}`} title="Your details and PIN" onClick={() => setDialog('me')}><UserRound size={17} /><span className="hide-m">{s.user!.fullName.split(' ')[0]}</span></button>
-        <button className="glass" type="button" aria-label="Log out" title="Log out (F12)" onClick={logOut}><LogOut size={17} /><span className="hide-m">Log out</span></button>
+        {newVersion && <button className="bar-btn fresh" type="button" title="A new version is ready. The sale in the cart stays." onClick={() => location.reload()}><RefreshCw size={17} />Update</button>}
+        {usesOffice(s.user!.perms) && <a className="bar-btn" href="/" title="Go to the office"><MonitorSmartphone size={17} /><span className="hide-m">Office</span></a>}
+        <button className="bar-btn" type="button" aria-label={`My profile, ${s.user!.fullName}`} title="Your details and PIN" onClick={() => setDialog('me')}><UserRound size={17} /><span className="hide-m">{s.user!.fullName.split(' ')[0]}</span></button>
+        <button className="bar-btn" type="button" aria-label="Log out" title="Log out (F12)" onClick={logOut}><LogOut size={17} /><span className="hide-m">Log out</span></button>
       </header>
 
       <main className="station" aria-label="POS station">
@@ -236,8 +239,8 @@ export function Sell() {
         <div className="bill">
           <table><thead><tr><th>SKU</th><th>Description</th><th className="n">Quantity</th><th className="n">Price Each</th><th className="n">Line Total</th></tr></thead>
             <tbody>{s.shift && cart.lines.map((l, n) => <BillLine key={l.id} line={l} on={l === chosen} total={priced.lines[n]?.total ?? 0} discount={priced.lines[n]?.discount ?? 0} why={priced.lines[n]?.discountName ?? ''} onStep={step} onOpen={() => (l === chosen ? setEditing(l.id) : choose(l.id))} />)}</tbody></table>
-          {!s.shift ? <Empty icon={<DoorClosed size={40} strokeWidth={1.4} />} action={<Btn look="gold" size="big" onClick={() => setDialog('shift')}>Open shift</Btn>}>The drawer is closed.<br />Open a shift to start selling.</Empty>
-            : cart.lines.length === 0 && <Empty icon={<ShoppingBasket size={40} strokeWidth={1.4} />}>No items yet.<br />Scan one, or type its name and press Enter.</Empty>}
+          {!s.shift ? <Empty icon={<DoorClosed size={40} strokeWidth={1.4} />} action={<Btn look="primary" size="big" onClick={() => setDialog('shift')}>Open shift</Btn>}>The drawer is closed.<br />Open a shift to start selling.</Empty>
+            : cart.lines.length === 0 && <Empty icon={<ShoppingBasket size={40} strokeWidth={1.4} />} action={s.readerLive && s.feed.length > 0 && !trouble && <AddLyingBtn />}>No items yet.<br />Scan one, or type its name and press Enter.</Empty>}
         </div>
 
         {last && (last.message || offerAlong) && <div className="tip-line" role="status"><MessageSquareText size={18} aria-hidden /><span className="grow">{last.message || `${last.name} is usually sold with ${offerAlong!.name}.`}</span>{offerAlong && <Btn size="small" icon={<CirclePlus size={16} />} onClick={() => add(offerAlong)}>Add {offerAlong.name}, {money(offerAlong.price)}</Btn>}</div>}
@@ -310,5 +313,5 @@ function BillLine({ line: l, on, total, discount, why, onOpen, onStep }: { line:
 
 function OpenShift({ onClose }: { onClose: () => void }) {
   const [cash, setCash] = useState<number | null>(null)
-  return <FormModal title="Open shift" action="Open shift" look="gold" width={400} disabled={cash === null || cash < 0} onClose={onClose} save={() => till.openShift(cash!)}><Field label="Cash in the drawer now" help="Count it. It is the starting point for the count at closing."><MoneyBox autoFocus data-first value={cash} onChange={setCash} /></Field></FormModal>
+  return <FormModal title="Open shift" action="Open shift" look="primary" width={400} disabled={cash === null || cash < 0} onClose={onClose} save={() => till.openShift(cash!)}><Field label="Cash in the drawer now" help="Count it. It is the starting point for the count at closing."><MoneyBox autoFocus data-first value={cash} onChange={setCash} /></Field></FormModal>
 }

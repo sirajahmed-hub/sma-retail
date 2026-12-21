@@ -1,4 +1,4 @@
-// A pretend D2184 RFID reader, for trying the system without one. It answers on this computer only, at 127.0.0.1:4001.
+// A pretend D2184B RFID reader, for trying the system without one. It answers on this computer only, at 127.0.0.1:4001.
 //   node tools/d2184-sim.mjs [--port 4001] EPC EPC ...
 // Type an EPC and Enter to lay that tag in front of it, or to take it away again.
 import { createServer } from 'node:net'
@@ -33,7 +33,7 @@ createServer((line) => {
   })
   line.on('error', () => {})
   line.on('close', () => console.log('It disconnected.'))
-}).listen(port, '127.0.0.1', () => console.log(`A pretend D2184 is at 127.0.0.1:${port} with ${tags.size} tags in front of it.`))
+}).listen(port, '127.0.0.1', () => console.log(`A pretend D2184B is at 127.0.0.1:${port} with ${tags.size} tags in front of it.`))
 
 createInterface({ input: process.stdin }).on('line', (l) => {
   const t = clean(l)

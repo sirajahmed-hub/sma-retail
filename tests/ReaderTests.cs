@@ -5,7 +5,7 @@ using SmaRetail.Services;
 
 namespace SmaRetail.Tests;
 
-/// <summary>Answers on a network port the way the D2184's protocol document says a reader does. It is not the reader itself.</summary>
+/// <summary>Answers on a network port the way the D2184B's protocol document says a reader does. It is not the reader itself.</summary>
 public sealed class PretendReader : IAsyncDisposable
 {
     private readonly CancellationTokenSource _stop = new();
@@ -19,6 +19,8 @@ public sealed class PretendReader : IAsyncDisposable
     public volatile int Power, Connections;
     /// <summary>The output that is switched on, or 0.</summary>
     public volatile int Output;
+    /// <summary>While this is set, tags are told but the round does not end, as with a crowd of tags.</summary>
+    public volatile TaskCompletionSource? Hold;
     public int Port { get; }
     public string Address => $"127.0.0.1:{Port}";
 
@@ -71,6 +73,7 @@ public sealed class PretendReader : IAsyncDisposable
                             Say([(byte)(antenna - 1), 0x30, 0x00, .. Convert.FromHexString(t), 79]);
                             if (Garble) { answer[^1] ^= 0x55; Garble = false; }
                         }
+                        if (Hold is { } hold) { await s.WriteAsync(answer.ToArray(), stop.Token); answer.Clear(); await hold.Task.WaitAsync(stop.Token); }
                         Say((byte)(antenna - 1), 0, 40, 0, 0, 0, (byte)Tags.Length);
                         break;
                 }
@@ -133,7 +136,7 @@ public class ReaderTests(Shop shop)
     private async Task<Guid> Add(PretendReader reader, string purpose, Guid? till = null, string antennas = "1", int power = 0) =>
         (Guid)(await (await shop.OwnerNow()).Post("/rfid/readers", Body(reader.Address, purpose, till, antennas, power))).Ok()["id"]!;
     private object Body(string address, string purpose = "stock", Guid? till = null, string antennas = "1", int power = 0, bool active = true) =>
-        new { name = "D2184 " + Guid.NewGuid().ToString("N")[..5], storeId = shop.Lahore, purpose, tillId = till, active, address, antennas, power };
+        new { name = "D2184B " + Guid.NewGuid().ToString("N")[..5], storeId = shop.Lahore, purpose, tillId = till, active, address, antennas, power };
     private async Task<JsonNode> One(Guid id) => (await (await shop.OwnerNow()).Get("/rfid/readers")).Ok().Body!.AsArray().First(r => (Guid)r!["id"]! == id)!;
     private async Task Off(Guid id) => (await (await shop.OwnerNow()).Put($"/rfid/readers/{id}", Body("", active: false))).Ok();
 
@@ -143,7 +146,12 @@ public class ReaderTests(Shop shop)
         Assert.Fail("Waited too long for: " + what);
     }
     private Task Is(Guid id, string kind) => Until(async () => (string?)(await One(id))["state"]?["kind"] == kind, kind);
-    private async Task<string[]> Seen(Guid id) => [.. (await (await shop.OwnerNow()).Get($"/rfid/readers/{id}/reads?since=0")).Ok()["reads"].AsArray().Select(r => (string)r!["epc"]!)];
+    private async Task<(long At, string[] Epcs)> Scan(Guid id, long? from)
+    {
+        var a = (await (await shop.OwnerNow()).Get($"/rfid/readers/{id}/reads{(from is null ? "" : "?from=" + from)}")).Ok();
+        return ((long)a["at"]!, [.. a["reads"].AsArray().Select(r => (string)r!["epc"]!)]);
+    }
+    private async Task<string[]> Seen(Guid id) => (await Scan(id, 0)).Epcs;
 
     [Fact]
     public async Task What_the_reader_sees_reaches_the_stock_pages()
@@ -156,10 +164,44 @@ public class ReaderTests(Shop shop)
         Assert.Equal(26, reader.Power);
         Assert.Contains("6.9", (string)(await One(id))["state"]!["text"]!);
         Assert.NotNull(await shop.Query<object>("SELECT LastSeenAt FROM RfidReaders WHERE Id = @id", ("@id", id)));
-        // A tag that stays in front of the reader is not told again and again.
-        var told = (await Seen(id)).Length;
-        await Task.Delay(400);
-        Assert.Equal(told, (await Seen(id)).Length);
+        await Off(id);
+    }
+
+    [Fact]
+    public async Task Each_scan_finds_what_lies_there_and_nothing_from_before()
+    {
+        var (stays, lifted) = (Shop.Epc(), Shop.Epc());
+        await using var reader = new PretendReader { Tags = [stays, lifted] };
+        var id = await Add(reader, "stock");
+        await Until(async () => (await Seen(id)).Length == 2, "both tags");
+        reader.Tags = [stays];
+        await Task.Delay(300); // the round that was going on
+        shop.Clock.Forward(TimeSpan.FromSeconds(1));
+        // Twice, because the second one used to find only tags that had been away in between.
+        for (var i = 0; i < 2; i++)
+        {
+            var (at, none) = await Scan(id, null);
+            Assert.Empty(none);
+            await Until(async () => (await Scan(id, at)).Epcs.Length > 0, "the tag that stayed");
+            await Task.Delay(200);
+            Assert.Equal([stays], (await Scan(id, at)).Epcs);
+            shop.Clock.Forward(TimeSpan.FromSeconds(1));
+        }
+        await Off(id);
+        await (await shop.OwnerNow()).Get($"/rfid/readers/{id}/reads?from={long.MaxValue}").ContinueWith(a => a.Result.Ok());
+    }
+
+    [Fact]
+    public async Task A_tag_shows_before_the_reader_has_been_round_them_all()
+    {
+        await using var reader = new PretendReader { Tags = [Shop.Epc()], Hold = new() };
+        var id = await Add(reader, "stock");
+        await Until(async () => (await Seen(id)).Length == 1, "the tag, while the round goes on");
+        Assert.False(reader.Hold.Task.IsCompleted);
+        var hold = reader.Hold;
+        reader.Hold = null;
+        hold.SetResult();
+        await Is(id, "on");
         await Off(id);
     }
 
@@ -180,6 +222,37 @@ public class ReaderTests(Shop shop)
         Assert.Equal(tag, await waiting);
         stop.Cancel();
         await Off(id);
+    }
+
+    [Fact]
+    public async Task A_till_can_ask_what_lies_on_its_own_reader_now()
+    {
+        var (stays, lifted) = (Shop.Epc(), Shop.Epc());
+        await using var reader = new PretendReader { Tags = [stays, lifted] };
+        var t = await shop.OpenTill();
+        var other = await shop.OpenTill();
+        var id = await Add(reader, "till", t.Id);
+        async Task<string[]> Now(Browser b) => [.. (await b.Get("/till/reads/now")).Ok()["epcs"].AsArray().Select(e => (string)e!)];
+        await Until(async () => (await Now(t.Http)).Length == 2, "both tags");
+        Assert.Equal(2, (await Now(t.Http)).Length); // as often as it is asked
+        Assert.Empty(await Now(other.Http));
+        Assert.Equal(0, (int)(await other.Http.Get("/till/reads/now")).Ok()["readers"]!);
+        // The till without one can say where it is. Other tests may have readers in this store too.
+        async Task<JsonNode> Reader(Browser b) => (await b.Get("/till/data")).Ok()["reader"]!;
+        var (mine, none) = (await Reader(t.Http), await Reader(other.Http));
+        Assert.Equal((1, null, 0), ((int)mine["here"]!, (string?)mine["problem"], mine["at"]!.AsArray().Count));
+        Assert.Equal(0, (int)none["here"]!);
+        Assert.Contains((string)(await t.Http.Get("/till/data")).Ok()["till"]!["name"]!, none["at"]!.AsArray().Select(x => (string)x!));
+        reader.Tags = [stays];
+        await Task.Delay(300); // the round that was going on
+        shop.Clock.Forward(TimeSpan.FromSeconds(11));
+        await Until(async () => (await Now(t.Http)).Length > 0, "the tag that stayed");
+        Assert.Equal([stays], await Now(t.Http));
+        await reader.DisposeAsync();
+        await Until(async () => (string?)(await Reader(t.Http))["problem"] is not null, "the reader that is gone");
+        await Off(id);
+        Assert.Equal(0, (int)(await Reader(t.Http))["here"]!);
+        (await shop.NewBrowser().Get("/till/reads/now")).Is(401, "till.unknown");
     }
 
     [Fact]

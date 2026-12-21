@@ -8,7 +8,7 @@ import { count, money, pageNumbers, parseMoney, parsePercent, parseQty, plural, 
 
 // ---------- buttons ----------
 
-type Look = 'primary' | 'gold' | 'danger' | 'quiet'
+type Look = 'primary' | 'pay' | 'danger' | 'quiet'
 type BtnProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & { look?: Look; size?: 'small' | 'big'; icon?: ReactNode; square?: boolean; block?: boolean; busy?: boolean; onClick?: (e: React.MouseEvent) => unknown }
 
 /** While its work is running the button shows a spinner and cannot be pressed twice. */
@@ -188,13 +188,13 @@ export function Modal({ title, onClose, children, footer, width, fixed }: { titl
     </dialog>, document.body)
 }
 
-/** A dialog around a form: Enter saves, refusals are shown inside, and it closes only when saving worked. Return 'stay' to keep it open. */
-export function FormModal({ title, onClose, save, action = 'Save', look = 'primary', width, children, disabled }: { title: string; onClose: () => void; save: () => Promise<unknown>; action?: string; look?: Look; width?: number; children: ReactNode; disabled?: boolean }) {
+/** A dialog around a form: Enter saves, refusals are shown inside, and it closes only when saving worked. Return 'stay' to keep it open. With `missing`, the button waits and those words beside it say what for. */
+export function FormModal({ title, onClose, save, action = 'Save', look = 'primary', width, children, missing, disabled = !!missing }: { title: string; onClose: () => void; save: () => Promise<unknown>; action?: string; look?: Look; width?: number; children: ReactNode; missing?: string; disabled?: boolean }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const id = useId()
   return (
-    <Modal title={title} onClose={onClose} width={width} footer={<><Btn onClick={onClose}>Cancel</Btn><Btn look={look} type="submit" form={id} busy={busy} disabled={disabled}>{action}</Btn></>}>
+    <Modal title={title} onClose={onClose} width={width} footer={<>{missing && <span className="grow small muted" role="status">{missing}</span>}<Btn onClick={onClose}>Cancel</Btn><Btn look={look} type="submit" form={id} busy={busy} disabled={disabled}>{action}</Btn></>}>
       <form id={id} className="stack" noValidate onSubmit={async (e) => {
         e.preventDefault()
         if (busy || disabled) return

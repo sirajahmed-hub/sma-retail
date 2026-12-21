@@ -16,6 +16,8 @@ class Server {
   pins: Record<string, string> = { '103': '482915', '102': '775031' }
   perms: Record<string, string[]> = { '103': ['sell'], '102': ['sell', 'discount', 'oversell'] }
   claimedElsewhere = new Set<string>()
+  lying: string[] | null = null
+  reader: Json | null = null
   stock: Json[] = [{ v: tea, q: 5000 }, { v: soap, q: 2000 }, { v: shirt, q: 3000 }, { v: odd, q: 9000 }, { v: meat, q: 50000 }, { v: phone, q: 2000 }]
   shifts: Record<string, Json | null> = { t1: null, t2: null }
   get shift() { return this.shifts.t1 }
@@ -28,7 +30,7 @@ class Server {
     const n = id === 't1' ? 1 : 2
     const product = (id: string, name: string, price: number, more: Json = {}) => ({ id: 'p-' + id, name, categoryId: 'c', taxRateId: 'gst', kind: 'standard', unit: 'pc', soldByWeight: false, trackRfid: false, trackExpiry: false, variants: [{ id, label: '', sku: id.toUpperCase(), barcode: null, price }], ...more })
     return {
-      catalogVersion: 1, stockVersion: 1, serverTime: new Date().toISOString(), till: { id, number: n, name: 'Till ' + n, lastReceiptSeq: this.sales().filter((x) => this.sentAs.get(x.id) === id).length }, shift: this.shifts[id],
+      catalogVersion: 1, stockVersion: 1, serverTime: new Date().toISOString(), till: { id, number: n, name: 'Till ' + n, lastReceiptSeq: this.sales().filter((x) => this.sentAs.get(x.id) === id).length }, shift: this.shifts[id], reader: this.reader,
       catalog: {
         store: { id: storeId, code: 'LHR', name: 'Lahore', address: '', phone: '', taxNumber: '', timeZone: 'Asia/Karachi', currency: 'Rs', pricesIncludeTax: true, cashRounding: 100, receiptFooter: '' },
         categories: [{ id: 'c', name: 'All', colour: '#123456' }], taxRates: [{ id: 'gst', name: 'GST', rateBp: 1800 }],
@@ -56,6 +58,7 @@ class Server {
     if (path === '/auth/signout') { this.signOuts++; return new Response(null, { status: 204 }) }
     if (path === '/till/pin') { const who = Object.keys(this.pins).find((k) => this.pins[k] === body.current); if (!who) return no(401, 'auth.failed'); this.pins[who] = body.next; return ok({ offlineHours: 12 }) }
     if (path === '/auth/profile') return ok({ fullName: body.fullName.trim(), phone: body.phone })
+    if (path === '/till/reads/now') return ok({ readers: this.lying ? 1 : 0, epcs: this.lying ?? [] })
     if (path === '/till/claim') return ok(body.epcs.map((epc: string) => ({ epc, ok: !this.claimedElsewhere.has(epc), variantId: epc === tag(8) || epc === tag(9) ? phone : shirt, reason: this.claimedElsewhere.has(epc) ? "This item is in another till's cart." : null })))
     if (path === '/till/sync') {
       this.sends++
@@ -473,6 +476,87 @@ describe('RFID at the till', () => {
     const r = await t.addTags([tag(1), tag(2)])
     expect(r.added).toBe(1)
     expect(r.refused[0]).toContain("another till's cart")
+  })
+  const reads = (t: InstanceType<typeof Till>, epc: string, status = 'in-stock') => (t as unknown as { seen(e: string, p: string, s: string): void }).seen(epc, 'Shirt', status)
+  const inCart = (t: InstanceType<typeof Till>) => t.state.cart.lines.flatMap((l) => l.epcs)
+  const moment = () => new Promise((r) => setTimeout(r, 260))
+  it('a weak tag that comes and goes does not put a removed or returned item back in the cart', async () => {
+    const t = await open()
+    await t.addTags([tag(1), tag(2)])
+    t.clear()
+    t.putAside([tag(3)]) // a return
+    for (const n of [1, 2, 3]) reads(t, tag(n))
+    await moment()
+    expect(inCart(t)).toEqual([])
+    expect(t.state.feed.map((f) => f.state)).toEqual(['seen', 'seen', 'seen'])
+    // Half a minute without a sign of it: somebody took it away and has brought it back.
+    const late = Date.now() + 31_000, clock = vi.spyOn(Date, 'now').mockImplementation(() => late)
+    reads(t, tag(3))
+    clock.mockRestore()
+    await moment()
+    expect(inCart(t)).toEqual([tag(3)])
+  })
+  it('lists every tag of the cart, also after the page was loaded again', async () => {
+    const t = await open()
+    await t.addTags([tag(1), tag(2), tag(3)])
+    const again = new Till() // the page was loaded again, as for a new version
+    used.push(again)
+    await again.start()
+    await again.signIn('103', server.pins['103'])
+    for (const n of [1, 2, 3]) reads(again, tag(n))
+    expect(again.tagList()).toMatchObject({ out: [], cart: [1, 2, 3].map((n) => ({ epc: tag(n), text: 'Shirt' })) })
+    again.dropPiece(again.state.cart.lines[0].id, tag(2))
+    reads(again, tag(2))
+    const { out, cart } = again.tagList()
+    expect(cart.map((c) => c.epc)).toEqual([tag(1), tag(3)])
+    expect(out.map((f) => [f.epc, f.state])).toEqual([[tag(2), 'seen']])
+  })
+  it('taking off one tag lowers the quantity by one and leaves the other tags', async () => {
+    const t = await open()
+    await t.addTags([tag(1), tag(2), tag(3)])
+    const id = t.state.cart.lines[0].id
+    t.dropPiece(id, tag(2))
+    expect(t.state.cart.lines[0]).toMatchObject({ qty: 2000, epcs: [tag(1), tag(3)] })
+    expect(t.priced().total).toBe(290000)
+    t.dropPiece(id, tag(2)) // pressed twice
+    expect(t.state.cart.lines[0].qty).toBe(2000)
+    reads(t, tag(2)) // it still lies there
+    await moment()
+    expect(t.state.cart.lines[0].qty).toBe(2000)
+    t.dropPiece(id, tag(1)); t.dropPiece(id, tag(3))
+    expect(t.state.cart.lines).toHaveLength(0)
+  })
+  it('adds everything on the reader when asked, also what was put aside', async () => {
+    const t = await open()
+    server.lying = []
+    await expect(t.addLying()).rejects.toThrow('no tags')
+    await t.addTags([tag(1)])
+    t.clear()
+    await t.addTags([tag(9)])
+    t.clear()
+    server.lying = [tag(1), tag(2), tag(3)]
+    server.claimedElsewhere.add(tag(3))
+    expect(await t.addLying()).toBe('2 added to the cart. 1 not added. The RFID list (F8) says why.')
+    expect(inCart(t)).toEqual([tag(1), tag(2)])
+    expect(t.state.feed.map((f) => f.epc)).not.toContain(tag(9)) // no longer there, so no longer listed
+    server.lying = [tag(1), tag(2)]
+    expect(await t.addLying()).toContain('Everything')
+    expect(inCart(t)).toHaveLength(2)
+  })
+  it('says where the reader is when this till has none', async () => {
+    const { readerTrouble } = await import('../src/till/engine')
+    const t = await open()
+    server.reader = { here: 0, problem: null, at: ['LHR till 1'] }
+    await expect(t.addLying()).rejects.toThrow('Till 1 has no reader. The reader is set to LHR till 1.')
+    expect(t.state.reader!.at).toEqual(['LHR till 1'])
+    server.reader = { here: 1, problem: 'The reader does not answer.', at: [] }
+    server.lying = []
+    await t.beat()
+    await expect(t.addLying()).rejects.toThrow('does not work now. The reader does not answer.')
+    server.reader = { here: 1, problem: null, at: [] }
+    await t.beat()
+    expect(readerTrouble(t.state.reader, 'Till 1')).toBeNull()
+    expect(readerTrouble({ here: 0, problem: null, at: [] }, 'Till 1')).toContain('An admin adds one')
   })
   it('sells known tags offline, but not the same one twice', async () => {
     const t = await open()

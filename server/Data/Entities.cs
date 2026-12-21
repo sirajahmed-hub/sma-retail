@@ -696,13 +696,13 @@ public class RfidReader : Entity
     public string Purpose { get; set; } = "till";
     public Guid? TillId { get; set; }
     public string KeyHash { get; set; } = "";
-    /// <summary>For a D2184 or D2184B, which this server goes and asks: "192.168.0.178:4001" or "COM3". Empty for a reader that sends what it reads by itself.</summary>
+    /// <summary>For a D2184B, which this server goes and asks: "192.168.0.178:4001" or "COM3". Empty for a reader that sends what it reads by itself.</summary>
     public string Address { get; set; } = "";
     /// <summary>The antennas to use, such as "1,2".</summary>
     public string Antennas { get; set; } = "1";
     /// <summary>How strongly it sends, in dBm. 0 leaves it as the reader is set.</summary>
     public int Power { get; set; }
-    /// <summary>The output of a D2184 at the door, 3 or 4, that switches on a siren or a lamp. 0: none.</summary>
+    /// <summary>The output of a D2184B at the door, 3 or 4, that switches on a siren or a lamp. 0: none.</summary>
     public int Siren { get; set; }
     public DateTime? LastSeenAt { get; set; }
     public bool Active { get; set; } = true;

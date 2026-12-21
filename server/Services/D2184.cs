@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace SmaRetail.Services;
 
-// The D2184 and D2184B are fixed UHF readers with one to four antennas. They are spoken to over a network cable or a
+// The D2184B is a fixed UHF reader with one to four antennas. It is spoken to over a network cable or a
 // serial cable, in the same way: "UHF RFID Reader Serial Interface Protocol V3.1", which comes with the reader.
 
 /// <summary>Something the person looking after the reader can act on.</summary>
@@ -133,7 +133,8 @@ public sealed partial class D2184Reader : IDisposable
     }
 
     /// <summary>Reads every tag near one antenna (1 to 4) once. Null when nothing is connected to that antenna.</summary>
-    public async Task<List<ReadIn>?> Read(int antenna, CancellationToken stop)
+    /// <param name="heard">Told of each tag at once. With many tags at full power the whole round takes close to a second.</param>
+    public async Task<List<ReadIn>?> Read(int antenna, CancellationToken stop, Action<string>? heard = null)
     {
         await Send(WorkAntenna, [(byte)(antenna - 1)], stop);
         var chosen = await Answer(WorkAntenna, stop);
@@ -150,7 +151,11 @@ public sealed partial class D2184Reader : IDisposable
                 case 7 or 1 when m.Data.Length == 7 || m.Data[0] == NoTag: return reads; // the round is over
                 case 1: return m.Data[0] == NoAntenna ? null : throw Refused(m);
                 // Channel and antenna, two bytes about the tag, its EPC, and how strong the signal was.
-                case > 4: reads.Add(new(Convert.ToHexString(m.Data.AsSpan(3, m.Data.Length - 4)), (m.Data[^1] & 0x7F) - 129)); break;
+                case > 4:
+                    var epc = Convert.ToHexString(m.Data.AsSpan(3, m.Data.Length - 4));
+                    reads.Add(new(epc, (m.Data[^1] & 0x7F) - 129));
+                    heard?.Invoke(epc);
+                    break;
             }
         }
     }

@@ -19,7 +19,7 @@ public record PieceIn(string? Epc, string? Serial = null);
 public sealed class RfidFeed(TimeProvider clock)
 {
     private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(3), Keep = TimeSpan.FromMinutes(10);
-    private readonly ConcurrentDictionary<(Guid Reader, string Epc), DateTime> _seen = new();
+    private readonly ConcurrentDictionary<(Guid Reader, string Epc), DateTime> _seen = new(), _heard = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, Channel<TagRead?>>> _tills = new();
     private readonly LinkedList<(TagRead Read, Guid? Till)> _recent = new();
     private long _seq;
@@ -51,17 +51,18 @@ public sealed class RfidFeed(TimeProvider clock)
             foreach (var l in listeners.Values) l.Writer.TryWrite(read);
     }
 
-    public List<TagRead> Since(Guid reader, long seq)
+    /// <summary>Notes a tag the moment it answers. Someone who watches the number on a screen should not wait until the reader has been round all tags.</summary>
+    public void Hear(Guid reader, string raw)
     {
-        lock (_recent) return [.. _recent.Select(r => r.Read).Where(r => r.ReaderId == reader && r.Seq > seq)];
+        if (Epc.Clean(raw) is not { } epc) return;
+        var now = clock.GetUtcNow().UtcDateTime;
+        _heard[(reader, epc)] = now;
+        if (_heard.Count > 20_000)
+            foreach (var old in _heard.Where(h => now - h.Value > Keep).Select(h => h.Key).ToList()) _heard.TryRemove(old, out _);
     }
 
-    /// <summary>Tags in front of a reader at this moment.</summary>
-    public List<string> Present(Guid reader)
-    {
-        var now = clock.GetUtcNow().UtcDateTime;
-        return [.. _seen.Where(s => s.Key.Reader == reader && now - s.Value <= Quiet).Select(s => s.Key.Epc)];
-    }
+    /// <summary>Every tag that answered this reader since then, whether it lay there before or not. So a scan finds the same tags however often it is started.</summary>
+    public List<string> Heard(Guid reader, DateTime since) => [.. _heard.Where(h => h.Key.Reader == reader && h.Value >= since).Select(h => h.Key.Epc)];
 
     /// <summary>
     /// Tags that lay before this reader and have not for a while, each told once. Left out are those another reader has seen since: that one knows better where they are.
@@ -126,6 +127,7 @@ public sealed class RfidService(Db db, RfidFeed feed, TimeProvider clock)
     public async Task<object> Ingest(RfidReader reader, ReadIn[] reads)
     {
         if (reads is not { Length: > 0 and <= 500 }) throw new Refuse("reads.size", "Send between 1 and 500 reads.");
+        foreach (var r in reads) feed.Hear(reader.Id, r.Epc);
         var fresh = feed.Fresh(reader.Id, reads);
         var alarm = await Record(reader, fresh);
         return new { Accepted = fresh.Count, Ignored = reads.Length - fresh.Count, Alarm = alarm };

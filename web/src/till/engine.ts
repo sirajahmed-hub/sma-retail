@@ -22,7 +22,17 @@ type CatalogData = {
 /** "only" lists the items this part is about. Without it, this is the whole stock. */
 type StockData = { only?: string[] | null; made?: Made[]; levels: { v: string; q: number }[]; tags: { e: string; v: string; s?: string | null; made?: boolean }[]; expired: string[] }
 export type Shift = { id: string; openedAt: string; openingCash: number; openedBy: string }
-type Data = { catalogVersion: number; stockVersion: number; serverTime: string; till: { id: string; number: number; name: string; lastReceiptSeq: number }; shift: Shift | null; catalog: CatalogData | null; stock: StockData | null }
+type Data = { catalogVersion: number; stockVersion: number; serverTime: string; till: { id: string; number: number; name: string; lastReceiptSeq: number }; shift: Shift | null; catalog: CatalogData | null; stock: StockData | null; reader?: TillReader }
+/** How many readers this till has, what is wrong when none of them works, and which tills of the store have one when this one has none. */
+export type TillReader = { here: number; problem: string | null; at: string[] }
+
+/** Why this till reads no tags, in words for the cashier. Null when its reader works, or when that is not known. */
+export function readerTrouble(reader: TillReader | null, till: string): string | null {
+  if (!reader) return null
+  if (reader.here > 0) return reader.problem && `The reader of this till does not work now. ${reader.problem}`
+  if (!reader.at.length) return 'This till has no reader. An admin adds one in the office: Stock, RFID, Readers.'
+  return `${till} has no reader. The reader is set to ${reader.at.join(' and ')}. To use it here, an admin opens the office: Stock, RFID, Readers, presses the reader and chooses ${till}.`
+}
 
 /** One thing that can be sold. taxBp is null when no tax rate is set, and then it cannot be sold. */
 export type Good = { id: string; productId: string; name: string; label: string; sku: string; barcode: string | null; price: number; categoryId: string; colour: string; dept: string; supplier: string; taxBp: number | null; taxNumber: number; levels: number[]; breaks: number[]; unit: string; byWeight: boolean; rfid: boolean; serialized: boolean; service: boolean; notes: string; bin: string; message: string; receiptMessage: string; photo: boolean; caseId: string | null; caseQty: number; substituteId: string | null; tagAlongId: string | null; parts: { id: string; qty: number }[] }
@@ -54,7 +64,7 @@ export type State = {
   tills: TillChoice[]
   phase: 'starting' | 'duplicate' | 'enrol' | 'ready'; online: boolean; till: Data['till'] | null; catalog: CatalogData | null; goods: Good[]
   stock: Map<string, number>; expired: Set<string>; user: (Staff & { offline: boolean }) | null; shift: Shift | null
-  cart: Cart; held: Cart[]; waiting: number; refused: OutboxRow[]; feed: FeedItem[]; autoTags: boolean; readerLive: boolean; lastGood: string | null
+  cart: Cart; held: Cart[]; waiting: number; refused: OutboxRow[]; feed: FeedItem[]; autoTags: boolean; readerLive: boolean; reader: TillReader | null; lastGood: string | null
   /** Items that went past a door reader of this store without being paid, the newest first. */
   alarms: Alarm[]
 }
@@ -70,11 +80,14 @@ export function addressOf(p: Partial<ClientDetails>) {
   return [p.name, p.company === p.name ? '' : p.company, p.address1, p.address2, row(' ', row(', ', p.city, p.state), p.zip), p.country].filter(Boolean).join('\n')
 }
 
+/** How long a reader may lose sight of a piece that was put aside before it counts as newly placed. A D2184B was seen to lose a weak tag for over 15 seconds. */
+const ASIDE = 30_000
+
 export class Till {
   state: State = {
     tills: [],
     phase: 'starting', online: false, till: null, catalog: null, goods: [], stock: new Map(), expired: new Set(), user: null, shift: null,
-    cart: emptyCart(), held: [], waiting: 0, refused: [], feed: [], autoTags: true, readerLive: false, lastGood: null, alarms: [],
+    cart: emptyCart(), held: [], waiting: 0, refused: [], feed: [], autoTags: true, readerLive: false, reader: null, lastGood: null, alarms: [],
   }
   private listeners = new Set<() => void>()
   private byId = new Map<string, Good>()
@@ -96,6 +109,8 @@ export class Till {
   private pending: string[] = []
   private pendingTimer: ReturnType<typeof setTimeout> | null = null
   private feedKey = 0
+  /** Pieces the cashier took out of the cart or took back, and when the reader last told about them. */
+  private aside = new Map<string, number>()
 
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f) } }
   snapshot = () => this.state
@@ -203,7 +218,7 @@ export class Till {
         if (d.catalog) kv.put(d.catalog, 'catalog')
         if (d.stock) kv.put(this.raw, 'stock')
       })
-      this.set({ online: true, till: d.till, shift, phase: 'ready' })
+      this.set({ online: true, till: d.till, shift, phase: 'ready', reader: d.reader ?? null })
       return true
     } catch (e) {
       if (e instanceof ApiError && e.code === 'till.unknown') this.set({ phase: 'enrol', online: true, user: null })
@@ -533,12 +548,12 @@ export class Till {
     this.setCart({ ...this.state.cart, lines: next.qty <= 0 ? this.state.cart.lines.filter((x) => x.id !== id) : this.state.cart.lines.map((x) => (x.id === id ? next : x)) })
   }
   remove(id: string) { this.change(id, { qty: 0 }) }
-  /** Takes one piece off a line. A serialized item goes with it; for others the line keeps its quantity without that EPC. */
+  /** Takes exactly this piece off a line, so there is one less to pay for. */
   dropPiece(id: string, epc: string) {
     const l = this.state.cart.lines.find((l) => l.id === id)
     if (!l?.epcs.includes(epc)) return
     void this.release([epc])
-    const next = { ...l, epcs: l.epcs.filter((e) => e !== epc), qty: l.qty - (this.byId.get(l.variantId)?.serialized ? 1000 : 0) }
+    const next = { ...l, epcs: l.epcs.filter((e) => e !== epc), qty: l.qty - 1000, labelTotal: undefined }
     this.setCart({ ...this.state.cart, lines: this.state.cart.lines.flatMap((x) => (x.id !== id ? [x] : next.qty > 0 ? [next] : [])) })
   }
 
@@ -588,14 +603,27 @@ export class Till {
   endAlarm() { this.set({ alarms: [] }) }
 
   private note(epc: string, text: string, state: FeedItem['state']) {
-    this.set({ feed: [{ key: ++this.feedKey, epc, text, state, at: Date.now() }, ...this.state.feed.filter((f) => f.epc !== epc)].slice(0, 60) })
+    this.set({ feed: [{ key: ++this.feedKey, epc, text, state, at: Date.now() }, ...this.state.feed.filter((f) => f.epc !== epc)].slice(0, 200) })
+  }
+
+  /**
+   * These pieces were taken out of the cart or brought back, and may still lie on the reader. A reader loses sight of a weak tag now and then
+   * and tells about it again, which must not put a returned item on the next customer's receipt.
+   */
+  putAside(epcs: string[]) { for (const e of epcs) this.aside.set(e, Date.now()) }
+  private isAside(epc: string) {
+    const last = this.aside.get(epc)
+    if (last === undefined) return false
+    if (Date.now() - last > ASIDE) { this.aside.delete(epc); return false }
+    this.aside.set(epc, Date.now())
+    return true
   }
 
   private seen(epc: string, product: string | null, status: string) {
     if (this.state.cart.lines.some((l) => l.epcs.includes(epc))) return
     if (!product) { this.note(epc, 'Unknown tag. It is not linked to a product.', 'unknown'); return }
     this.note(epc, product, 'seen')
-    if (!this.state.autoTags || !this.state.shift || (status !== 'in-stock' && status !== 'missing')) { if (status === 'sold') this.note(epc, `${product}: already sold`, 'refused'); return }
+    if (!this.state.autoTags || !this.state.shift || (status !== 'in-stock' && status !== 'missing') || this.isAside(epc)) { if (status === 'sold') this.note(epc, `${product}: already sold`, 'refused'); return }
     // A basket of tags arrives within a moment. Ask about them together.
     this.pending.push(epc)
     this.pendingTimer ??= setTimeout(() => { const batch = this.pending; this.pending = []; this.pendingTimer = null; void this.addTags(batch) }, 180)
@@ -631,12 +659,38 @@ export class Till {
         continue
       }
       this.add(g, 1000, [a.epc]); added++
+      this.aside.delete(a.epc)
       this.note(a.epc, g.label ? `${g.name}, ${g.label}` : g.name, 'added')
     }
     return { added, refused }
   }
 
-  private async release(epcs: string[]) { if (epcs.length) await api('/till/release', { body: { epcs } }).catch(() => {}) }
+  /**
+   * What was read and is not in the cart, and every tag that is. The second part comes from the cart, which outlives a reload of the page;
+   * the list of reads does not.
+   */
+  tagList(): { out: FeedItem[]; cart: { epc: string; text: string }[] } {
+    const cart = this.state.cart.lines.flatMap((l) => {
+      const g = this.byId.get(l.variantId), text = !g ? 'No longer on sale' : g.label ? `${g.name}, ${g.label}` : g.name
+      return l.epcs.map((epc) => ({ epc, text }))
+    })
+    const inCart = new Set(cart.map((c) => c.epc))
+    return { out: this.state.feed.filter((f) => !inCart.has(f.epc)), cart }
+  }
+
+  /** Adds everything that lies on this till's reader now, also what it was told about before. Says what happened. */
+  async addLying(): Promise<string> {
+    const { readers, epcs } = await api<{ readers: number; epcs: string[] }>('/till/reads/now')
+    if (!readers) { await this.refresh(); throw new Error(readerTrouble(this.state.reader, this.state.till!.name) ?? 'This till has no reader.') }
+    if (!epcs.length) throw new Error(this.state.reader?.problem ? readerTrouble(this.state.reader, this.state.till!.name)! : 'The reader sees no tags.')
+    const there = new Set([...epcs, ...this.state.cart.lines.flatMap((l) => l.epcs)])
+    this.set({ feed: this.state.feed.filter((f) => there.has(f.epc)) })
+    const { added, refused } = await this.addTags(epcs)
+    if (!added && !refused.length) return 'Everything on the reader is in the cart.'
+    return `${added} added to the cart.${refused.length ? ` ${refused.length} not added. The RFID list (F8) says why.` : ''}`
+  }
+
+  private async release(epcs: string[]) { this.putAside(epcs); if (epcs.length) await api('/till/release', { body: { epcs } }).catch(() => {}) }
 
   // ---------- finishing a sale ----------
 

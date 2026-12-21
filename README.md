@@ -172,7 +172,7 @@ The till shows no display of items. Type a name and press Enter, or press F2, fo
 
 **Find Client** (F5, then F2) lists every client with all columns, and shows everything about the marked one beside the list. F5 to F9 choose what to search in: Name, Company, Cust No., Phone or Email. F10 is Edit, F2 History, F3 New.
 
-**Item detail** shows the EPC of the piece on the line. When no tag was read, that is the next EPC in stock, which the sale then takes.
+**Item detail** shows the EPC of the piece on the line. When no tag was read, that is the next EPC in stock, which the sale then takes. The bin beside an EPC takes exactly that piece off the sale, and the quantity goes down by one.
 
 **New version:** F5 is the Clients key at the till, so it does not reload the page. When the server has a new version, an **Update** button appears at the top of the till and in the office menu. Ctrl+F5 reloads too.
 
@@ -251,7 +251,7 @@ Pieces get an EPC when stock is added (see [Adding stock](#adding-stock)). For t
 
 **Tags from the company.** When the company has already put tags on the stock, each piece keeps the EPC that is on it and the system makes no new one. The tags can come from a handheld (the Chainway C72 or any other), from an attached reader, or from a file of EPCs saved on the handheld. Type the expiry date and batch first; every piece read after that gets them. With "How many came?" filled in, the window says how many are not read yet.
 
-**Reading range.** An attached D2184 can be set to Near, Medium or Far (20, 26 or 33 dBm) right where the tags are read, so it does not also read the boxes behind. The range of a handheld is set on the handheld.
+**Reading range.** An attached D2184B can be set to Near, Medium or Far (20, 26 or 33 dBm) right where the tags are read, so it does not also read the boxes behind. The range of a handheld is set on the handheld.
 
 **Checking the SKU.** Many makers write the barcode number of the item into the tag. If it is the number of another item here, the tag is refused and the window names that item. **Check tags** in Stock, RFID reads any tags and shows the SKU, flag and expiry date of each, and says which ones are not the item you expect.
 
@@ -323,9 +323,9 @@ Use the reader's keyboard mode (on Chainway devices, the Keyboard Emulator app).
 
 A handheld with Android types into the page open on its own screen. It must open this system in its own browser, so the system has to be on an HTTPS address the handheld can reach. See [Put it on a server](#put-it-on-a-server).
 
-### The D2184 and D2184B
+### The D2184B
 
-The server connects to these readers by itself. Nothing has to be installed, and the reader's own demo program must be closed, because a reader talks to one program at a time.
+The server connects to this reader by itself. Nothing has to be installed, and the reader's own demo program must be closed, because a reader talks to one program at a time.
 
 1. Connect the antennas first, then the power.
 2. Connect the reader to the server's computer or network:
@@ -337,9 +337,9 @@ The server connects to these readers by itself. Nothing has to be installed, and
 
 What a reader is for:
 
-- **At a till:** its tags go into the cart.
+- **At a till:** its tags go into the cart. A piece that was returned or taken out of the cart is not added again by itself while it still lies there. **Add all items on the reader**, on the empty cart and in the RFID window (F8), adds everything the reader sees.
 - **Counting and adding stock:** its tags go to the stock pages.
-- **On a shelf:** a piece it has not seen for 20 seconds gets flag 0, and flag 1 again when it is back. This needs a D2184.
+- **On a shelf:** a piece it has not seen for 20 seconds gets flag 0, and flag 1 again when it is back. This needs a D2184B.
 - **On a trolley:** what it reads gets flag 0.
 - **At the door:** an unpaid piece starts the alarm. A siren or lamp can be wired to output 3 or 4 of the reader through a relay.
 
@@ -365,7 +365,7 @@ Readers that only offer an Android SDK, such as Chainway's fixed readers, need a
 
 This needs Node.
 
-**A pretend D2184:** it answers like the reader does, with the EPCs you give it in front of its first antenna. Add a reader in the office with the address `127.0.0.1:4001`. Type an EPC and Enter to lay a tag down or take it away again.
+**A pretend D2184B:** it answers like the reader does, with the EPCs you give it in front of its first antenna. Add a reader in the office with the address `127.0.0.1:4001`. Type an EPC and Enter to lay a tag down or take it away again.
 
 ```powershell
 node tools/d2184-sim.mjs 534D41000000310000000001

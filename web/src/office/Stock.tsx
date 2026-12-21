@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Go, NavLink, useNavigate, useSearchParams } from '../lib/nav'
-import { ArrowLeft, ArrowLeftRight, Boxes, CircleCheck, CircleHelp, ClipboardList, Coins, Download, FileUp, Nfc, PackageMinus, PackagePlus, PackageX, PlugZap, Plus, ScanBarcode, Search, Trash2, Undo2 } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, Boxes, CircleCheck, CircleHelp, ClipboardList, Coins, Download, FileUp, Nfc, PackageMinus, PackagePlus, PackageX, PlugZap, Plus, RotateCcw, ScanBarcode, Search, Trash2, Undo2 } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { useLiveApi } from '../lib/live'
 import { cleanEpc } from '../lib/epc'
@@ -64,12 +64,12 @@ function Levels() {
   const { data, loading, error, reload } = useLiveApi<{ total: number; rows: Level[]; limits: Limits }>('/stock' + query({ q, by, storeId: store, categoryId, show, page, size: PAGE }))
   const { data: sum, reload: reloadSum } = useLiveApi<{ items: number; in: number; out: number; low: number; high: number; value: number | null }>('/stock/summary' + query({ storeId: store }))
   const changed = () => { reload(); reloadSum() }
-  const tile = (to: string, icon: ReactNode, tone: 'petrol' | 'green' | 'amber' | 'red', label: string, value: number, note: string) => <Tile icon={icon} tone={tone} label={label} value={count(value)} note={note} to={'/stock' + query({ show: to })} on={show === to} onClick={() => setPage(0)} />
+  const tile = (to: string, icon: ReactNode, tone: 'plain' | 'green' | 'amber' | 'red', label: string, value: number, note: string) => <Tile icon={icon} tone={tone} label={label} value={count(value)} note={note} to={'/stock' + query({ show: to })} on={show === to} onClick={() => setPage(0)} />
   return (
     <>
       <div className="page-head"><div><h1>Stock levels</h1><p>How many are left in each store.</p></div><div className="row wrap">{can('rfid') && <Btn icon={<Nfc size={18} />} onClick={() => setAdding('tags')}>Add stock with tags</Btn>}<Btn look={can('products') ? undefined : 'primary'} icon={<PackagePlus size={18} />} onClick={() => setAdding('stock')}>Add stock</Btn>{can('products') && <Btn look="primary" icon={<Plus size={18} />} onClick={() => setAdding('item')}>New item</Btn>}</div></div>
-      {sum && <div className="tiles">{tile('', <Boxes size={20} />, 'petrol', 'All items', sum.items, stores.length > 1 && !store ? 'Counted once for each store' : 'Sizes and colours counted separately')}{tile('in', <CircleCheck size={20} />, 'green', 'In stock', sum.in, 'Ready to sell')}{tile('low', <PackageMinus size={20} />, 'amber', 'Running low', sum.low, 'Order more of these')}{tile('out', <PackageX size={20} />, 'red', 'Out of stock', sum.out, 'Nothing left to sell')}
-        {sum.value !== null && <Tile icon={<Coins size={20} />} tone="violet" label="Stock value" value={rsShort(sum.value)} note="What you paid for it" />}</div>}
+      {sum && <div className="tiles">{tile('', <Boxes size={20} />, 'plain', 'All items', sum.items, stores.length > 1 && !store ? 'Counted once for each store' : 'Sizes and colours counted separately')}{tile('in', <CircleCheck size={20} />, 'green', 'In stock', sum.in, 'Ready to sell')}{tile('low', <PackageMinus size={20} />, 'amber', 'Running low', sum.low, 'Order more of these')}{tile('out', <PackageX size={20} />, 'red', 'Out of stock', sum.out, 'Nothing left to sell')}
+        {sum.value !== null && <Tile icon={<Coins size={20} />} tone="plain" label="Stock value" value={rsShort(sum.value)} note="What you paid for it" />}</div>}
       <div className="filters"><FindBox q={q} by={by} onFind={(q, by) => { find({ q, by }); setPage(0) }} />
         <CategorySelect label="Department" all="All departments" value={categoryId} onChange={(id) => { setCategory(id); setPage(0) }} categories={categories} />
         <Seg label="Show" value={show} onChange={(s) => { setPage(0); setParams(s ? { show: s } : {}) }} options={[['', 'All'], ['in', 'In stock'], ['low', 'Running low'], ['out', 'Out of stock'], ['high', 'Too much'], ['expiring', 'Expiring'], ['negative', 'Below zero']]} /></div>
@@ -162,7 +162,13 @@ function Moves({ level, onClose, onChanged, onEdit }: { level: Level; onClose: (
 type Reader = { id: string; name: string; storeId: string; purpose: string; tillId: string | null; active: boolean; lastSeenAt: string | null; address: string; antennas: string; power: number; siren: number; state: { kind: 'connecting' | 'on' | 'problem'; text: string } | null }
 
 /** Collects tags from an attached reader, from a handheld that types each tag like a keyboard, or from a file. */
-export function TagReader({ storeId, onTags }: { storeId: string; onTags: (epcs: string[]) => void }) {
+/** A scan is over when nothing new answered for this long. Tags at the edge of the range answer only now and then. */
+const STILL = 4000
+/**
+ * Tags from an attached reader, a handheld or a file. With `onFrom`, the screen is told which: the id of the reader, or nothing for the others.
+ * `onAgain` is for a screen that forgets the last scan when a new one starts. The others go on with what they have.
+ */
+export function TagReader({ storeId, onTags, onFrom, onAgain }: { storeId: string; onTags: (epcs: string[]) => void; onFrom?: (from: string) => void; onAgain?: () => void }) {
   const { data: readers, reload } = useApi<Reader[]>('/rfid/readers')
   const mine = (readers ?? []).filter((r) => r.active && r.storeId === storeId && r.purpose !== 'door' && r.purpose !== 'trolley')
   const [from, setFrom] = useState('')
@@ -173,21 +179,52 @@ export function TagReader({ storeId, onTags }: { storeId: string; onTags: (epcs:
   const file = useId()
   const send = useRef(onTags)
   send.current = onTags
+  const tell = useRef(onFrom)
+  tell.current = onFrom
+  // A reader of another store, or one that was switched off, is not on the list any more.
+  const gone = !!from && !!readers && !reader
+  useEffect(() => { if (gone) setFrom('') }, [gone])
+  useEffect(() => tell.current?.(from), [from])
+  // Each turn is one scan. It starts at nothing, so the same tags give the same number every time.
+  const [turn, setTurn] = useState(0)
+  const [scan, setScan] = useState<'on' | 'range' | 'done'>('done')
+  const [found, setFound] = useState(0)
+  const [trouble, setTrouble] = useState('')
+  const halt = useRef(() => {})
   useEffect(() => {
     if (!from) return
-    let on = true, since: number | null = null
+    let on = true, began: number | null = null, last = performance.now()
+    const told = new Set<string>()
     const look = async () => {
       try {
-        // The first look also gets what lies in front of the reader already.
-        const r = await api<{ seq: number; reads: { epc: string }[] }>(`/rfid/readers/${from}/reads` + query({ since }))
-        if (on && r.reads.length) send.current([...new Set(r.reads.map((x) => x.epc))])
-        since = r.seq
+        const r = await api<{ at: number; reads: { epc: string }[]; state: { kind: string; text: string } | null }>(`/rfid/readers/${from}/reads` + query({ from: began }))
+        if (!on) return
+        began ??= r.at
+        setTrouble(r.state && r.state.kind !== 'on' ? r.state.text : '')
+        const fresh = r.reads.map((x) => x.epc).filter((e) => !told.has(e))
+        if (fresh.length) {
+          fresh.forEach((e) => told.add(e))
+          last = performance.now()
+          setFound(told.size)
+          send.current(fresh)
+        } else if (told.size && performance.now() - last > STILL) { halt.current(); return }
       } catch { /* the next look may work */ }
-      if (on) timer = setTimeout(look, 900)
+      if (on) timer = setTimeout(look, 200)
     }
     let timer = setTimeout(look, 0)
+    halt.current = () => { on = false; clearTimeout(timer); setScan('done') }
     return () => { on = false; clearTimeout(timer) }
-  }, [from])
+  }, [from, turn])
+  const start = () => { setScan('on'); setFound(0); setTrouble('') }
+  const again = () => { onAgain?.(); start(); setTurn((n) => n + 1) }
+  const setRange = (p: string) => void run(async () => {
+    halt.current(); setScan('range')
+    try { await api(`/rfid/readers/${reader!.id}/range`, { body: { power: Number(p) } }) } catch (e) { setScan('done'); throw e }
+    reload()
+    // The reader is connected afresh with the new range. What it heard before that does not count.
+    await new Promise((r) => setTimeout(r, 900))
+    again()
+  })
   const enter = (s: string) => {
     const parts = s.split(/[\s,;]+/).filter(Boolean)
     const good = parts.map(cleanEpc).filter((e): e is string => !!e)
@@ -203,12 +240,16 @@ export function TagReader({ storeId, onTags }: { storeId: string; onTags: (epcs:
   return (
     <div className="stack tight">
       <div className="row wrap">
-        <select className="input" style={{ width: 'auto' }} aria-label="Where tags come from" value={from} onChange={(e) => { setFrom(e.target.value); setBad('') }}><option value="">Handheld (Chainway C72 or any other)</option>{mine.map((r) => <option key={r.id} value={r.id}>Attached reader: {r.name}</option>)}</select>
-        {from ? <span className="row muted"><i className="lamp on" />Listening. Pass the items over the reader.</span>
+        <select className="input" style={{ width: 'auto' }} aria-label="Where tags come from" value={from} onChange={(e) => { start(); setFrom(e.target.value); setBad('') }}><option value="">Handheld (Chainway C72 or any other)</option>{mine.map((r) => <option key={r.id} value={r.id}>Attached reader: {r.name}{r.address && ' (D2184B)'}</option>)}</select>
+        {from ? <div className="row wrap">{trouble ? <span className="row" role="status"><i className="lamp off" />{trouble}</span>
+          : scan === 'range' ? <span className="row muted"><i className="lamp" />Setting the range…</span>
+          : scan === 'on' ? <span className="row"><i className="lamp on blink" />{found ? <span>Scanning… <b className="num">{plural(found, 'tag')}</b></span> : 'Scanning… Put the items near the reader.'}</span>
+          : <span className="row" role="status"><CircleCheck size={19} style={{ color: 'var(--green-ink)' }} aria-hidden /><span><b>Scan finished.</b> <span className="num">{found ? plural(found, 'tag') : 'No tags'}</span> found.</span></span>}
+          {scan === 'on' ? <Btn size="small" onClick={() => halt.current()}>Stop</Btn> : scan === 'done' && <Btn size="small" icon={<RotateCcw size={15} />} onClick={again}>{onAgain ? 'Scan again' : 'Scan more'}</Btn>}</div>
           : <div className="search grow" style={{ minWidth: 200 }}><Nfc size={17} aria-hidden /><input className="input" aria-label="Tag" autoComplete="off" spellCheck={false} placeholder="Click here, then read the tags" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); enter(text) } }} onPaste={(e) => { const t = e.clipboardData.getData('text'); if (/[\s,;]/.test(t.trim())) { e.preventDefault(); enter(t) } }} /></div>}
         {!from && <><label className="btn" htmlFor={file} title="A list of EPCs saved on the handheld, as a CSV or text file"><FileUp size={17} />Upload a file</label><input id={file} type="file" accept=".csv,.txt,text/csv,text/plain" className="sr" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(() => upload(f)) }} /></>}
       </div>
-      {reader?.address && <div className="row wrap"><span className="label">Reading range</span><Seg label="Reading range" value={String(reader.power)} options={ranges} onChange={(p) => void run(async () => { await api(`/rfid/readers/${reader.id}/range`, { body: { power: Number(p) } }); reload() })} /><span className="small muted">{ranges.some(([p]) => Number(p) === reader.power) ? 'Choose Near if it also reads other boxes.' : reader.power ? `Now at ${reader.power} dBm.` : 'Now as the reader itself is set.'}</span></div>}
+      {reader?.address && <div className="row wrap"><span className="label">Reading range</span><Seg label="Reading range" value={String(reader.power)} options={ranges.map(([p]) => [p, rangeName(Number(p))])} onChange={setRange} /><span className="small muted">{ranges.some(([p]) => Number(p) === reader.power) ? 'More dBm reads from further away. Choose Near if it also reads other boxes.' : reader.power ? `Now at ${rangeName(reader.power)}.` : 'Now as the reader itself is set.'}</span></div>}
       {bad && <span className="small" style={{ color: 'var(--red-ink)' }}>{bad}</span>}
     </div>
   )
@@ -275,7 +316,7 @@ function CountPage({ id }: { id: string }) {
   return (
     <>
       <div className="page-head"><div><Btn look="quiet" size="small" icon={<ArrowLeft size={16} />} onClick={() => go('/stock/counts')} style={{ marginLeft: -10 }}>All counts</Btn><h1>{c.name}</h1><p>{done} of {c.lines.length} counted, {different} different</p></div>
-        {open ? <div className="row"><Btn onClick={() => setCancel(true)}>Cancel count</Btn><Btn look="gold" disabled={done === 0} onClick={() => setFinish(true)}>Finish count</Btn></div> : <Tag kind={countStatus[c.status][1]}>{countStatus[c.status][0]}</Tag>}</div>
+        {open ? <div className="row"><Btn onClick={() => setCancel(true)}>Cancel count</Btn><Btn look="primary" disabled={done === 0} onClick={() => setFinish(true)}>Finish count</Btn></div> : <Tag kind={countStatus[c.status][1]}>{countStatus[c.status][0]}</Tag>}</div>
       {open && <div className="card pad grid2" style={{ gap: 22 }}>
         <div className="stack tight"><h3>Scan barcodes</h3><form onSubmit={(e) => { e.preventDefault(); void add() }}><div className="search"><ScanBarcode size={18} aria-hidden /><input className="input" autoFocus data-first autoComplete="off" aria-label="Scan a barcode" placeholder="Each scan adds one" value={scan} onChange={(e) => setScan(e.target.value)} /></div></form><span className="small muted">{last || 'Or type a number into the list below.'}</span></div>
         {c.lines.some((l) => l.trackRfid) && <div className="stack tight"><h3>Read RFID tags</h3><TagReader storeId={c.storeId} onTags={tags} /><span className="small muted">{tagNote || 'Reading a tag twice counts it once.'}</span></div>}
@@ -286,7 +327,7 @@ function CountPage({ id }: { id: string }) {
         { head: 'Counted', n: true, cell: (l) => (open ? <CountBox key={l.variantId + l.counted} value={l.counted} name={itemName(l)} onSave={(n) => set(l.variantId, n)} /> : l.counted === null ? '' : qty(l.counted)) },
         { head: 'Expected', n: true, cell: (l) => (l.counted === null ? <span className="muted">Hidden</span> : qty(l.expected)) },
         { head: 'Difference', n: true, cell: (l) => (l.counted === null || l.counted === l.expected ? '' : <b style={{ color: l.counted < l.expected ? 'var(--red-ink)' : 'var(--amber-ink)' }}>{l.counted > l.expected && '+'}{qty(l.counted - l.expected)}</b>) }]} /></section>
-      {finish && <Confirm title="Finish this count?" action="Finish count" look="gold" onClose={() => setFinish(false)} onYes={async () => { const r = await api<{ changed: number }>(`/stock/counts/${id}/post`, { method: 'POST' }); say(`Count finished. ${plural(r.changed, 'stock level')} changed.`); reload() }}><p>{plural(different, 'item')} will change to what you counted. {c.lines.length - done > 0 && `${plural(c.lines.length - done, 'item')} not counted will stay as they are.`} Sales made during the count are allowed for.</p></Confirm>}
+      {finish && <Confirm title="Finish this count?" action="Finish count" look="primary" onClose={() => setFinish(false)} onYes={async () => { const r = await api<{ changed: number }>(`/stock/counts/${id}/post`, { method: 'POST' }); say(`Count finished. ${plural(r.changed, 'stock level')} changed.`); reload() }}><p>{plural(different, 'item')} will change to what you counted. {c.lines.length - done > 0 && `${plural(c.lines.length - done, 'item')} not counted will stay as they are.`} Sales made during the count are allowed for.</p></Confirm>}
       {cancel && <Confirm title="Cancel this count?" action="Cancel count" onClose={() => setCancel(false)} onYes={async () => { await api(`/stock/counts/${id}/cancel`, { method: 'POST' }); reload() }}><p>Stock levels will not change.</p></Confirm>}
     </>
   )
@@ -443,15 +484,26 @@ function TagList() {
   )
 }
 
-/** How a reader reaches us. A D2184 is asked by the server over its cable; other readers send what they read by themselves. */
-const ways = { net: 'D2184 or D2184B, by network cable', com: 'D2184 or D2184B, by serial cable', self: 'Another reader that sends by itself' } as const
+/** How a reader reaches us. A D2184B is asked by the server over its cable; other readers send what they read by themselves. */
+const ways = { net: 'D2184B, by network cable', com: 'D2184B, by serial cable', self: 'Another reader that sends by itself' } as const
 type Way = keyof typeof ways
 const wayOf = (address: string): Way => (!address ? 'self' : /^com/i.test(address) ? 'com' : 'net')
-/** Transmitting power in dBm, from the lowest to the highest a D2184 has. */
+/** Transmitting power in dBm, from the lowest to the highest a D2184B has. */
 const ranges: [string, string][] = [['20', 'Near'], ['26', 'Medium'], ['33', 'Far']]
-const FACTORY = '192.168.0.178:4001' // the address a D2184 has when it is new
+/** Always with the number, because that is what the reader is really set to: "Near, 20 dBm", or "30 dBm" for one without a name. */
+export const rangeName = (dbm: number) => { const name = ranges.find(([p]) => Number(p) === dbm)?.[1]; return name ? `${name}, ${dbm} dBm` : `${dbm} dBm` }
+const FACTORY = '192.168.0.178:4001' // the address a D2184B has when it is new
+/** The device itself and how it is set. The reader does not tell its model. The shop has the D2184B, so that is the name shown. */
+export function deviceOf(r: Pick<Reader, 'address' | 'antennas' | 'power'>): [string, string] {
+  const way = wayOf(r.address)
+  if (way === 'self') return ['Another make of reader', 'Set up with a key']
+  const used = (r.antennas || '1').split(',')
+  return ['D2184B', [way === 'net' ? 'Network cable' : 'Serial cable', `${used.length > 1 ? 'antennas' : 'antenna'} ${used.join(', ')}`, r.power ? `range ${rangeName(r.power)}` : ''].filter(Boolean).join(', ')]
+}
+/** The names readers get by themselves. One of these follows when the reader is moved to another place. */
+const placeName: Record<string, string> = { stock: 'Stock reader', shelf: 'Shelf reader', trolley: 'Trolley reader', door: 'Door reader' }
 
-/** The line to one D2184: its address, antennas and power, and a button that tries it. */
+/** The line to one D2184B: its address, antennas and power, and a button that tries it. */
 function Connection({ r, way, put }: { r: Partial<Reader>; way: Way; put: (p: Partial<Reader & { way: Way }>) => void }) {
   const [answer, setAnswer] = useState<{ ok: boolean; text: string } | null>(null)
   const run = useTry()
@@ -464,7 +516,7 @@ function Connection({ r, way, put }: { r: Partial<Reader>; way: Way; put: (p: Pa
         <Field label={way === 'net' ? 'Address' : 'Serial port'} help={way === 'net' ? `A new reader has ${FACTORY}. This computer must be on the same network.` : 'In Windows, Device Manager shows it under Ports.'}>
           <input className="mono" autoComplete="off" spellCheck={false} value={r.address ?? ''} onChange={(e) => { put({ address: e.target.value.trim() }); setAnswer(null) }} /></Field>
         <div className="field"><span>Antennas in use</span><div className="row wrap">{['1', '2', '3', '4'].map((a) => <Check key={a} checked={used.includes(a)} onChange={(on) => put({ antennas: (on ? [...used, a] : used.filter((x) => x !== a)).sort().join(',') })}>{a}</Check>)}</div></div>
-        <Field label="Reading range" help="More power reads from further away. The real distance depends on the antenna and the tags, so try it with your own items."><select value={r.power ?? 0} onChange={(e) => put({ power: Number(e.target.value) })}><option value={0}>As the reader is set</option>{Array.from({ length: 14 }, (_, i) => 20 + i).map((n) => { const name = ranges.find(([p]) => Number(p) === n)?.[1]; return <option key={n} value={n}>{name ? `${name}, ${n} dBm` : `${n} dBm`}</option> })}</select></Field>
+        <Field label="Reading range" help="More power reads from further away. The real distance depends on the antenna and the tags, so try it with your own items."><select value={r.power ?? 0} onChange={(e) => put({ power: Number(e.target.value) })}><option value={0}>As the reader is set</option>{Array.from({ length: 14 }, (_, i) => 20 + i).map((n) => <option key={n} value={n}>{rangeName(n)}</option>)}</select></Field>
         {r.purpose === 'door' && <Field label="Siren or lamp at the door" help="Wired through a relay to this output of the reader. It sounds for 10 seconds."><select value={r.siren ?? 0} onChange={(e) => put({ siren: Number(e.target.value) })}><option value={0}>None</option><option value={3}>On output 3</option><option value={4}>On output 4</option></select></Field>}
         <div><Btn icon={<PlugZap size={17} />} disabled={!r.address} onClick={() => run(async () => { setAnswer(null); setAnswer(await api('/rfid/readers/test', { body: { address: r.address }, timeout: 40000 })) })}>Test the connection</Btn></div>
         {answer && <Notice kind={answer.ok ? 'good' : 'bad'}>{answer.text}</Notice>}</>}
@@ -484,22 +536,27 @@ function Readers() {
   const [key, setKey] = useState<{ name: string; key: string } | null>(null)
   const [renew, setRenew] = useState<Reader | null>(null)
   const list = data?.filter((r) => !store || r.storeId === store)
+  // Without a name of its own, a reader is called after its place. Whatever else is missing is said next to Save, because the form is long.
+  const ownName = edit?.purpose === 'till' ? `${tills?.find((t) => t.id === edit.tillId)?.name ?? 'Till'} reader` : placeName[edit?.purpose ?? ''] ?? 'Reader'
+  const open = (r: Reader) => setEdit({ ...r, name: Object.values(placeName).includes(r.name) || tills?.some((t) => r.name === `${t.name} reader`) ? '' : r.name })
+  const missing = !edit ? '' : edit.purpose === 'till' && !edit.tillId ? 'Choose the till this reader belongs to.' : edit.purpose === 'shelf' && way === 'self' ? 'A shelf is asked all the time, so it needs a D2184B with an address.' : way !== 'self' && !edit.address ? 'Type the address of the reader.' : way !== 'self' && !edit.antennas ? 'Choose at least one antenna.' : ''
   return (
     <>
-      <section className="card"><Table what={['reader', 'readers']} rows={list} loading={loading && !data} error={error} rowKey={(r) => r.id} onRow={can('rfid') ? setEdit : undefined} off={(r) => !r.active} empty={<Empty icon={<Nfc size={34} strokeWidth={1.5} />}>No readers yet. A Chainway C72 is not added here. Press Connect a C72 instead.</Empty>} cols={[
-        { head: 'Reader', cell: (r) => <><span className="strong">{r.name}</span><div className="sub">{stores.find((s) => s.id === r.storeId)?.name}</div></> }, { head: 'Used', cell: (r) => <>{purpose[r.purpose]}{r.tillId && <div className="sub">{tills?.find((t) => t.id === r.tillId)?.name}</div>}</> },
+      <section className="card"><Table what={['reader', 'readers']} rows={list} loading={loading && !data} error={error} rowKey={(r) => r.id} onRow={can('rfid') ? open : undefined} off={(r) => !r.active} empty={<Empty icon={<Nfc size={34} strokeWidth={1.5} />}>No readers yet. A Chainway C72 is not added here. Press Connect a C72 instead.</Empty>} cols={[
+        { head: 'Reader', cell: (r) => <><span className="strong">{r.name}</span><div className="sub">{stores.find((s) => s.id === r.storeId)?.name}</div></> },
+        { head: 'Device', cell: (r) => { const [device, how] = deviceOf(r); return <><span className="strong">{device}</span><div className="sub">{how}</div></> } }, { head: 'Used', cell: (r) => <>{purpose[r.purpose]}{r.tillId && <div className="sub">{tills?.find((t) => t.id === r.tillId)?.name}</div>}</> },
         { head: 'Connection', cell: (r) => (!r.address ? <span className="muted">Sends by itself</span> : <><div className="row tight">{!r.active ? null : r.state?.kind === 'on' ? <Tag kind="good">Connected</Tag> : r.state?.kind === 'problem' ? <Tag kind="bad">Not connected</Tag> : <Tag>Connecting…</Tag>}<span className="mono small">{r.address}</span></div>{r.active && r.state?.kind === 'problem' && <div className="sub wrap-text">{r.state.text}</div>}{r.state?.kind === 'on' && <div className="sub">{r.state.text.replace(/^Connected\. /, '')}</div>}</>) },
         { head: 'Last read', cell: (r) => (r.lastSeenAt ? <span title={dateTime(r.lastSeenAt, zone)}>{ago(r.lastSeenAt)}</span> : 'Never') }, { head: '', cell: (r) => !r.active && <Tag>Off</Tag> }, ...(can('rfid') ? [{ head: '', n: true, cell: (r: Reader) => !r.address && <Btn size="small" onClick={() => setRenew(r)}>New key</Btn> }] : [])]} /></section>
       {can('rfid') && <div className="row wrap"><HandheldButton /><Btn icon={<Plus size={18} />} onClick={() => setEdit({ name: '', storeId: store || stores[0].id, purpose: 'till', tillId: null, active: true, address: FACTORY, antennas: '1', power: 0, siren: 0 })}>Add a reader</Btn></div>}
-      {edit && <FormModal title={edit.id ? 'Reader' : 'Add a reader'} width={520} onClose={() => setEdit(null)} disabled={!edit.name?.trim() || (edit.purpose === 'till' && !edit.tillId) || (way !== 'self' && (!edit.address || !edit.antennas)) || (edit.purpose === 'shelf' && way === 'self')} save={async () => {
-        const body = { name: edit.name, storeId: edit.storeId, purpose: edit.purpose, tillId: edit.purpose === 'till' ? edit.tillId : null, active: edit.active, address: edit.address, antennas: edit.antennas, power: edit.power, siren: edit.purpose === 'door' ? edit.siren ?? 0 : 0 }
-        if (edit.id) await api('/rfid/readers/' + edit.id, { method: 'PUT', body }); else { const r = await api<{ key: string }>('/rfid/readers', { body }); if (!edit.address) setKey({ name: edit.name!, key: r.key }) } reload() }}>
-        <Field label="Name"><input autoFocus data-first placeholder="Counter pad" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+      {edit && <FormModal title={edit.id ? 'Reader' : 'Add a reader'} width={520} onClose={() => setEdit(null)} missing={missing} save={async () => {
+        const name = edit.name?.trim() || ownName
+        const body = { name, storeId: edit.storeId, purpose: edit.purpose, tillId: edit.purpose === 'till' ? edit.tillId : null, active: edit.active, address: edit.address, antennas: edit.antennas, power: edit.power, siren: edit.purpose === 'door' ? edit.siren ?? 0 : 0 }
+        if (edit.id) await api('/rfid/readers/' + edit.id, { method: 'PUT', body }); else { const r = await api<{ key: string }>('/rfid/readers', { body }); if (!edit.address) setKey({ name, key: r.key }) } reload() }}>
+        <Field label="Name" help="Leave it empty to use the name shown in grey."><input autoFocus data-first placeholder={ownName} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
         <StoreField value={edit.storeId ?? ''} onChange={(storeId) => setEdit({ ...edit, storeId, tillId: null })} />
         <Field label="Used"><select value={edit.purpose} onChange={(e) => setEdit({ ...edit, purpose: e.target.value })}>{Object.entries(purpose).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
         {edit.purpose === 'till' && <Field label="Till"><select value={edit.tillId ?? ''} onChange={(e) => setEdit({ ...edit, tillId: e.target.value || null })}><option value="">Choose a till</option>{tills?.filter((t) => t.storeId === edit.storeId).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}
         <p className="small muted">{purposeHelp[edit.purpose ?? 'till']}</p>
-        {edit.purpose === 'shelf' && way === 'self' && <Notice kind="warn">A shelf is asked all the time, so it needs a D2184 with an address.</Notice>}
         <Connection r={edit} way={way} put={(p) => setEdit((x) => ({ ...x, ...p }))} />
         {edit.id && <Check checked={!!edit.active} onChange={(active) => setEdit({ ...edit, active })}>Reader is on</Check>}</FormModal>}
       {renew && <Confirm title={`New key for ${renew.name}?`} action="Make a new key" onClose={() => setRenew(null)} onYes={async () => { const r = await api<{ key: string }>(`/rfid/readers/${renew.id}/key`, { method: 'POST' }); setKey({ name: renew.name, key: r.key }) }}><p>The old key stops working at once, so the reader stays silent until it has the new one.</p></Confirm>}
@@ -534,6 +591,8 @@ function LinkDialog({ add, first, at, onClose }: { add: boolean; first?: Item; a
   const run = useTry()
   // A handheld types one tag after another, and reads the same tag many times. Each tag is sent once, in small groups.
   const known = useRef(new Set<string>()), waiting = useRef<string[]>([]), busy = useRef(false)
+  // The totals are of every tag. The lines are only of the reader that is chosen now.
+  const [from, setFrom] = useState(''), came = useRef(new Map<string, string>())
   const send = async (variantId: string) => {
     if (busy.current) return
     busy.current = true
@@ -555,12 +614,13 @@ function LinkDialog({ add, first, at, onClose }: { add: boolean; first?: Item; a
   const read = (epcs: string[]) => {
     const fresh = epcs.filter((e) => !known.current.has(e))
     if (!fresh.length) return
-    fresh.forEach((e) => known.current.add(e))
+    fresh.forEach((e) => { known.current.add(e); came.current.set(e, from) })
     waiting.current.push(...fresh)
     setSaving(waiting.current.length)
     void send(item!.id)
   }
-  const pick = (i: Item | null) => { known.current.clear(); setItem(i); setList([]); setDates(noDates); setSent(null) }
+  const pick = (i: Item | null) => { known.current.clear(); came.current.clear(); setFrom(''); setItem(i); setList([]); setDates(noDates); setSent(null) }
+  const shown = list.filter((l) => came.current.get(l.epc) === from)
   const ok = list.filter((l) => l.ok).length, left = sent ? sent / 1000 - ok : 0
   const dateless = add && !!item?.trackExpiry && !dates.expires
   return (
@@ -574,8 +634,8 @@ function LinkDialog({ add, first, at, onClose }: { add: boolean; first?: Item; a
               <div className="grid3"><div><div className="label">{add ? 'Added now' : 'Linked now'}</div><div className="num" style={{ fontSize: '1.9rem', fontWeight: 700 }}>{count(ok)}</div></div><div><div className="label">In stock</div><div className="num" style={{ fontSize: '1.9rem', fontWeight: 700 }}>{qty(item.onHand + (add ? ok * 1000 : 0))}</div></div>
                 <Field label="How many came?"><QtyBox placeholder="Optional, to check" value={sent} onChange={setSent} /></Field></div>
               {!!sent && (left > 0 ? <Notice>{plural(left, 'piece')} not read yet.</Notice> : left < 0 ? <Notice kind="warn">{plural(-left, 'more piece was', 'more pieces were')} read than came. Check that no other box is in range.</Notice> : <Notice kind="good">{`All ${count(ok)} are read.`}</Notice>)}
-              <TagReader storeId={storeId} onTags={read} /></>}
-            {list.length > 0 && <div className="feed">{list.slice(0, 200).map((l) => <div key={l.epc}><span className="grow"><span className="mono">{l.epc}</span>{l.ok && l.note && <div className="sub">{l.note}</div>}</span>{l.ok ? <Tag kind="good">{add ? 'Added' : 'Linked'}</Tag> : <span className="small" style={{ color: 'var(--red-ink)' }}>{l.reason}</span>}</div>)}</div>}</>}
+              <TagReader storeId={storeId} onTags={read} onFrom={setFrom} /></>}
+            {shown.length > 0 && <div className="feed">{shown.slice(0, 200).map((l) => <div key={l.epc}><span className="grow"><span className="mono">{l.epc}</span>{l.ok && l.note && <div className="sub">{l.note}</div>}</span>{l.ok ? <Tag kind="good">{add ? 'Added' : 'Linked'}</Tag> : <span className="small" style={{ color: 'var(--red-ink)' }}>{l.reason}</span>}</div>)}</div>}</>}
       </div>
     </Modal>
   )
@@ -587,13 +647,17 @@ function CheckTags({ onClose }: { onClose: () => void }) {
   const [storeId, setStoreId] = useOneStore()
   const [item, setItem] = useState<Item | null>(null)
   const [list, setList] = useState<Looked[]>([])
-  const seen = useRef(new Set<string>())
+  const [from, setFrom] = useState('')
+  const seen = useRef(new Set<string>()), round = useRef(0)
   const run = useTry()
+  // Also when another reader or the handheld is chosen: what the one before it read does not belong there.
+  const again = () => { round.current++; seen.current.clear(); setList([]) }
   const read = (epcs: string[]) => {
+    const now = round.current
     const fresh = epcs.filter((e) => !seen.current.has(e))
     if (!fresh.length) return
     fresh.forEach((e) => seen.current.add(e))
-    void run(async () => { const r = await api<Looked[]>('/rfid/look', { body: { epcs: fresh } }); setList((l) => [...r, ...l]) }).then((ok) => { if (!ok) fresh.forEach((e) => seen.current.delete(e)) })
+    void run(async () => { const r = await api<Looked[]>('/rfid/look', { body: { epcs: fresh } }); if (now === round.current) setList((l) => [...r, ...l]) }).then((ok) => { if (!ok && now === round.current) fresh.forEach((e) => seen.current.delete(e)) })
   }
   const wrong = (l: Looked) => !!item && l.variantId !== item.id
   const skus = new Map<string, { id: string; sku: string; name: string; n: number; wrong: boolean }>()
@@ -604,13 +668,14 @@ function CheckTags({ onClose }: { onClose: () => void }) {
   }
   const off = list.filter(wrong).length
   return (
-    <Modal title="Check tags" width={780} onClose={onClose} footer={<>{list.length > 0 && <Btn onClick={() => { seen.current.clear(); setList([]) }}>Start again</Btn>}<span className="grow" /><Btn look="primary" onClick={onClose}>Done</Btn></>}>
+    <Modal title="Check tags" width={780} onClose={onClose} footer={<>{!from && list.length > 0 && <Btn onClick={again}>Start again</Btn>}<span className="grow" /><Btn look="primary" onClick={onClose}>Done</Btn></>}>
       <div className="stack">
         <p className="muted">Read the tags and see the SKU, the flag and the expiry date of each. Nothing is changed.</p>
         <StoreField value={storeId} onChange={setStoreId} />
         {item ? <div className="row between"><div><span className="label">They should all be</span><div className="strong">{itemName(item)} <span className="mono muted">{item.sku}</span></div></div><Btn size="small" onClick={() => setItem(null)}>Any item</Btn></div>
           : <div className="field"><span>Which item should they be? (optional)</span><ItemPicker storeId={storeId} onPick={setItem} /></div>}
-        <TagReader storeId={storeId} onTags={read} />
+        <TagReader storeId={storeId} onTags={read} onFrom={(f) => { setFrom(f); again() }} onAgain={again} />
+        {list.length === 0 && !from && <Empty icon={<Nfc size={34} strokeWidth={1.5} />}>No tags read yet.</Empty>}
         {item && list.length > 0 && (off ? <Notice kind="bad">{`${plural(off, 'tag is', 'tags are')} not ${itemName(item)}.`}</Notice> : <Notice kind="good">{list.length === 1 ? `It is ${itemName(item)}.` : `All ${count(list.length)} are ${itemName(item)}.`}</Notice>)}
         {list.length > 0 && <section className="card"><Table what={['item', 'items']} rows={[...skus.values()].sort((a, b) => b.n - a.n)} rowKey={(r) => r.id} empty="" cols={[{ head: 'SKU', cell: (r) => <span className="mono">{r.sku}</span> }, { head: 'Item', cell: (r) => <>{r.name} {r.wrong && <Tag kind="bad">Wrong item</Tag>}</> }, { head: 'Tags', n: true, cell: (r) => <b>{count(r.n)}</b> }]} /></section>}
         {list.length > 0 && <section className="card"><Table what={['tag', 'tags']} rows={list} rowKey={(l) => l.epc} empty="" cols={[{ head: 'EPC', cell: (l) => <><span className="mono">{l.epc}</span>{l.barcode && <div className="sub">Barcode in the tag: {l.barcode}</div>}</> }, { head: 'SKU', cell: (l) => <span className="mono">{l.sku}</span> }, { head: 'Expires', cell: (l) => l.expires && day(l.expires) },

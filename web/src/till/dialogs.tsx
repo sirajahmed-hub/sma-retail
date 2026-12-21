@@ -3,16 +3,16 @@ import { ArrowLeft, Banknote, Check as CheckIcon, Coins, CreditCard, Delete, Log
 import { api, query, messageOf } from '../lib/api'
 import { cleanCode } from '../lib/codes'
 import { cleanEpc } from '../lib/epc'
-import { count, dateTime, methodName, money, parseMoney, parseQty, percent, qty as showQty, rs, time } from '../lib/format'
-import { Btn, Check, Empty, Field, FormModal, Modal, MoneyBox, Notice, PercentBox, QtyBox, SearchBox, Seg, Tag, useTry } from '../lib/ui'
+import { count, dateTime, methodName, money, parseMoney, parseQty, percent, plural, qty as showQty, rs, time } from '../lib/format'
+import { Btn, Check, Empty, Field, FormModal, Modal, MoneyBox, Notice, PercentBox, QtyBox, SearchBox, Seg, Tag, useToast, useTry } from '../lib/ui'
 import { LEVELS } from '../lib/client'
 import { cardName } from '../lib/format'
-import { till, useTill, type Approval, type Good, type Line, type Payment, type Sold } from './engine'
+import { readerTrouble, till, useTill, type Approval, type Good, type Line, type Payment, type Sold } from './engine'
 
-export function Keypad({ onKey, dot = true }: { onKey: (k: string) => void; dot?: boolean }) {
+export function Keypad({ onKey }: { onKey: (k: string) => void }) {
   return (
     <div className="keypad">
-      {['7', '8', '9', '4', '5', '6', '1', '2', '3', dot ? '.' : '00', '0'].map((k) => <Btn key={k} onClick={() => onKey(k)}>{k}</Btn>)}
+      {['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0'].map((k) => <Btn key={k} onClick={() => onKey(k)}>{k}</Btn>)}
       <Btn aria-label="Delete last digit" icon={<Delete size={22} />} onClick={() => onKey('back')} />
     </div>
   )
@@ -81,6 +81,13 @@ export function LineDialog({ line, good, onClose, onPieces }: { line: Line; good
   const pieces = good.serialized ? line.epcs.length : good.rfid && !good.byWeight ? Math.floor((q ?? line.qty) / 1000) : 0
   const next = useMemo(() => (good.serialized ? [] : till.nextEpcs(good, Math.min(pieces - line.epcs.length, 100))), [good, pieces, line.epcs])
   const epcs = [...line.epcs, ...next].slice(0, Math.max(pieces, line.epcs.length))
+  // The window stays open, because a customer may give back several.
+  const takeOff = (epc: string) => {
+    till.dropPiece(line.id, epc)
+    if (line.qty <= 1000) { onClose(); return }
+    const left = Math.max(1000, (q ?? line.qty) - 1000)
+    setQ(left); follow({ qty: left })
+  }
   const save = () => {
     setError('')
     const discountBp = kind === 'percent' ? Math.min(bp ?? 0, 10000) : 0, discountAmount = kind === 'amount' ? amount ?? 0 : 0
@@ -117,7 +124,7 @@ export function LineDialog({ line, good, onClose, onPieces }: { line: Line; good
             {kind === 'percent' ? <PercentBox aria-label="Percent off" value={bp} onChange={setBp} /> : <MoneyBox aria-label="Rupees off" value={amount} onChange={setAmount} />}</div>
         </div>
         {(good.rfid || good.serialized) && <div className="field"><span>{good.serialized ? 'Serial numbers' : 'EPCs'} on this line</span>
-          {line.epcs.length > 0 && <div className="pieces">{line.epcs.map((e) => <div key={e}><span className="grow">{till.serialOf(e) && <b>{till.serialOf(e)}</b>}<span className="mono muted">{e}</span></span><Btn look="quiet" size="small" square aria-label={`Take off ${till.serialOf(e) || e}`} icon={<Trash2 size={16} />} onClick={() => { till.dropPiece(line.id, e); onClose() }} /></div>)}</div>}
+          {line.epcs.length > 0 && <div className="pieces">{line.epcs.map((e) => <div key={e}><span className="grow">{till.serialOf(e) && <b>{till.serialOf(e)}</b>}<span className="mono muted">{e}</span></span><Btn look="quiet" size="small" square title="Take this piece off the sale" aria-label={`Take off ${till.serialOf(e) || e}`} icon={<Trash2 size={16} />} onClick={() => takeOff(e)} /></div>)}</div>}
           {!good.serialized && line.epcs.length < pieces && <span className="small muted">{next.length ? `${next.length === 1 ? 'The EPC above is the next one in stock and goes' : 'The EPCs above are the next ones in stock and go'} with this sale. For another piece, read its tag or choose it from the list.` : `${count(pieces - line.epcs.length)} without an EPC. Pass them over the reader, or choose them from the list.`}</span>}
           <div><Btn size="small" icon={<Nfc size={16} />} onClick={onPieces}>{good.serialized ? 'Add another serial number' : 'Choose from the list'}</Btn></div></div>}
         {error && <Notice kind="bad">{error}</Notice>}
@@ -247,7 +254,7 @@ export function PayDialog({ onClose, onDone }: { onClose: () => void; onDone: (s
     <Modal title="Payment" width={780} onClose={onClose}>
       <form className="pay-grid" onSubmit={(e) => { e.preventDefault(); void pay() }}>
         <div className="stack">
-          <div className="row between"><span className="muted">To pay</span><span className="num" style={{ fontSize: '2.35rem', fontWeight: 720, letterSpacing: '-.025em', lineHeight: 1.1 }}>{rs(cash ? due : left)}</span></div>
+          <div className="row between"><span className="muted">To pay</span><span className="num" style={{ fontSize: '2.35rem', fontWeight: 700, letterSpacing: '-.025em', lineHeight: 1.1 }}>{rs(cash ? due : left)}</span></div>
           {others.map((p, i) => <div key={i} className="row between"><span>{p.card ? cardName[p.card] : methodName[p.method]}{p.reference && <span className="muted small"> {p.reference}</span>}</span><span className="row"><span className="num strong">{rs(p.amount)}</span><Btn look="quiet" size="small" square aria-label={`Remove this ${methodName[p.method]} payment`} icon={<Trash2 size={16} />} onClick={() => setOthers(others.filter((_, n) => n !== i))} /></span></div>)}
           <div className="methods">{methods.map((m) => <Btn key={m} icon={icons[m]} aria-pressed={m === method} onClick={() => { setMethod(m); setText('') }}>{methodName[m]}</Btn>)}</div>
           {cash && notes.length > 0 && <div className="row wrap">{notes.map((n, i) => <Btn key={n} onClick={() => setText(String(n / 100))}>{i === 0 ? 'Exact' : money(n)}</Btn>)}</div>}
@@ -263,7 +270,7 @@ export function PayDialog({ onClose, onDone }: { onClose: () => void; onDone: (s
           <input className="display" aria-label={cash ? 'Cash received' : 'Amount'} inputMode="decimal" autoFocus data-first autoComplete="off" placeholder={money(cash ? due : Math.max(0, Math.min(left, limit)))} value={text} onChange={(e) => setText(e.target.value)} />
           <Keypad onKey={(k) => setText((t) => typeKey(t, k))} />
           <div className="row between" style={{ minHeight: 30 }}>{change > 0 && <><span className="muted">Change to give</span><span className="num strong" style={{ fontSize: '1.4rem' }}>{rs(change)}</span></>}</div>
-          <Btn look="gold" size="big" block type="submit" disabled={bad}>{finishes ? 'Complete sale' : `Take ${rs(Math.max(0, amount))} and continue`}</Btn>
+          <Btn look="pay" size="big" block type="submit" disabled={bad}>{finishes ? 'Complete sale' : `Take ${rs(Math.max(0, amount))} and continue`}</Btn>
           {error && <Notice kind="bad">{error}</Notice>}
         </div>
       </form>
@@ -274,11 +281,11 @@ export function PayDialog({ onClose, onDone }: { onClose: () => void; onDone: (s
 export function DoneDialog({ sale, onPrint, onClose }: { sale: Sold; onPrint: () => void; onClose: () => void }) {
   const { online } = useTill()
   return (
-    <Modal title="Sale complete" width={420} onClose={onClose} footer={<><Btn icon={<Printer size={18} />} onClick={onPrint}>Print receipt</Btn><Btn look="gold" autoFocus data-first onClick={onClose}>New sale</Btn></>}>
+    <Modal title="Sale complete" width={420} onClose={onClose} footer={<><Btn icon={<Printer size={18} />} onClick={onPrint}>Print receipt</Btn><Btn look="primary" autoFocus data-first onClick={onClose}>New sale</Btn></>}>
       <div className="stack" style={{ alignItems: 'center', textAlign: 'center', padding: '6px 0 10px' }}>
         <div className="done-mark"><CheckIcon size={42} strokeWidth={3} /></div>
-        {sale.change ? <div><div className="muted">Change to give</div><div className="num" style={{ fontSize: '2.7rem', fontWeight: 730, lineHeight: 1.15 }}>{rs(sale.change)}</div></div>
-          : <div className="num" style={{ fontSize: '2.2rem', fontWeight: 720 }}>{rs(sale.total + sale.rounding)}</div>}
+        {sale.change ? <div><div className="muted">Change to give</div><div className="num" style={{ fontSize: '2.7rem', fontWeight: 700, lineHeight: 1.15 }}>{rs(sale.change)}</div></div>
+          : <div className="num" style={{ fontSize: '2.2rem', fontWeight: 700 }}>{rs(sale.total + sale.rounding)}</div>}
         <div className="muted">{sale.receiptNo}{!online && <><br />Saved on this till. It will be sent when the connection is back.</>}</div>
       </div>
     </Modal>
@@ -401,13 +408,14 @@ function ReturnDialog({ sale, onClose, onDone }: { sale: Sold; onClose: () => vo
       const no = receiptNo || (await till.takeReceiptNo())
       setReceiptNo(no)
       const r = await api<{ id: string; receiptNo: string }>('/till/returns', { body: body(false, no, approvals) })
+      till.putAside(lines.flatMap((l) => l.epcs))
       void till.refresh()
       const done = (await api<Sold[]>('/till/sales' + query({ q: r.receiptNo })))[0]
       onDone(done)
     } catch (e) { setError(messageOf(e)) }
   }, `Return on ${sale.receiptNo}${preview ? ` for ${rs(preview.total)}` : ''}`)
   return (
-    <Modal title={`Return from ${sale.receiptNo}`} width={600} onClose={onClose} footer={<><Btn onClick={onClose}>Back</Btn><Btn look="gold" disabled={!preview || !reason.trim() || !st.shift} onClick={go}>{preview ? `Refund ${rs(preview.payments.reduce((a, p) => a + p.amount, 0))}` : 'Refund'}</Btn></>}>
+    <Modal title={`Return from ${sale.receiptNo}`} width={600} onClose={onClose} footer={<><Btn onClick={onClose}>Back</Btn><Btn look="primary" disabled={!preview || !reason.trim() || !st.shift} onClick={go}>{preview ? `Refund ${rs(preview.payments.reduce((a, p) => a + p.amount, 0))}` : 'Refund'}</Btn></>}>
       <div className="stack">
         {!st.shift && <Notice kind="warn">Open a shift before taking a return.</Notice>}
         {sale.lines.map((l) => { const left = l.qty - (l.returned ?? 0); return (
@@ -500,21 +508,34 @@ export function CloseShiftDialog({ onClose }: { onClose: () => void }) {
 }
 function FormModalShift({ title, total, children, onClose, save, disabled }: { title: string; total: number; children: ReactNode; onClose: () => void; save: () => Promise<unknown>; disabled: boolean }) {
   const run = useTry()
-  return <Modal title={title} width={560} onClose={onClose} footer={<><span className="grow"><span className="muted">Counted </span><span className="num strong" style={{ fontSize: '1.25rem' }}>{rs(total)}</span></span><Btn onClick={onClose}>Cancel</Btn><Btn look="gold" disabled={disabled} onClick={() => run(save)}>Close shift</Btn></>}><div className="stack">{children}</div></Modal>
+  return <Modal title={title} width={560} onClose={onClose} footer={<><span className="grow"><span className="muted">Counted </span><span className="num strong" style={{ fontSize: '1.25rem' }}>{rs(total)}</span></span><Btn onClick={onClose}>Cancel</Btn><Btn look="primary" disabled={disabled} onClick={() => run(save)}>Close shift</Btn></>}><div className="stack">{children}</div></Modal>
 }
 
 // ---------- RFID and sync ----------
 
+/** For what the till did not add by itself: items that lay on the reader before this sale, were brought back, or were taken out of the cart. */
+export function AddLyingBtn() {
+  const say = useToast()
+  const run = useTry()
+  const [busy, setBusy] = useState(false)
+  return <Btn look="primary" icon={<Nfc size={18} />} disabled={busy} onClick={async () => { setBusy(true); await run(async () => say(await till.addLying())); setBusy(false) }}>Add all items on the reader</Btn>
+}
+
 export function TagsDialog({ onClose }: { onClose: () => void }) {
-  const { feed, autoTags, readerLive } = useTill()
+  const { autoTags, readerLive, shift, reader, till: here } = useTill()
+  const { out, cart } = till.tagList()
+  const trouble = readerLive ? readerTrouble(reader, here!.name) : null
   return (
     <Modal title="RFID tags" width={560} onClose={onClose}>
       <div className="stack">
+        <div className="row between wrap"><span role="status"><b className="num">{plural(cart.length, 'tag')}</b> in the cart{out.length > 0 && <>, <b className="num">{out.length}</b> read but not in the cart</>}</span>{readerLive && shift && !trouble && <AddLyingBtn />}</div>
+        {trouble && <Notice kind="warn">{trouble}</Notice>}
         <Check checked={autoTags} onChange={(v) => till.setAutoTags(v)}>Add tagged items to the cart as soon as they are read</Check>
         {!readerLive && <Notice kind="warn">Not listening for readers: there is no connection, or you signed in without one. A handheld that types into the scan box still works.</Notice>}
-        {feed.length === 0 ? <Empty>No tags read yet. Pass a tagged item over the reader.</Empty> : <div className="feed">{feed.map((f) => (
-          <div key={f.key}><div className="grow"><div className="clip">{f.text}</div><div className="mono muted">{f.epc}</div></div>
-            <Tag kind={f.state === 'added' ? 'good' : f.state === 'unknown' ? 'warn' : f.state === 'refused' ? 'bad' : ''}>{{ added: 'In cart', refused: 'Not added', unknown: 'Unknown', seen: 'Seen' }[f.state]}</Tag></div>))}</div>}
+        {out.length + cart.length === 0 ? <Empty>No tags read yet. Pass a tagged item over the reader.</Empty> : <div className="feed">
+          {out.map((f) => <div key={f.epc}><div className="grow"><div className="clip">{f.text}</div><div className="mono muted">{f.epc}</div></div>
+            {f.state === 'unknown' ? <Tag kind="warn">Unknown</Tag> : f.state === 'refused' ? <Tag kind="bad">Not added</Tag> : <Tag>Not in cart</Tag>}</div>)}
+          {cart.map((c, i) => <div key={c.epc}><span className="num muted no">{i + 1}</span><div className="grow"><div className="clip">{c.text}</div><div className="mono muted">{c.epc}</div></div><Tag kind="good">In cart</Tag></div>)}</div>}
       </div>
     </Modal>
   )

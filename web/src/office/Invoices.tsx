@@ -146,7 +146,7 @@ function Payment({ x, may, onDone, onCharge }: { x: Full; may: boolean; onDone: 
           <Field label="Note (optional)"><input maxLength={120} placeholder="Cheque or slip number" value={f.note} onChange={(e) => put({ note: e.target.value })} /></Field></div>
         <Check checked={f.distribute} onChange={(distribute) => put({ distribute, amount: distribute ? x.customer.balance : x.balance })}>Distribute this payment over all their invoices, oldest first</Check>
         {error && <Notice kind="bad">{error}</Notice>}
-        <div className="row wrap"><Btn look="gold" type="submit" busy={busy} disabled={!f.amount || !f.accountId || f.amount > most}>Enter payment</Btn><span className="muted small">This records money you received. It does not move any money itself.</span></div></form>}
+        <div className="row wrap"><Btn look="pay" type="submit" busy={busy} disabled={!f.amount || !f.accountId || f.amount > most}>Enter payment</Btn><span className="muted small">This records money you received. It does not move any money itself.</span></div></form>}
       <Payments x={x} />
     </div>
   )

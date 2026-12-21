@@ -81,7 +81,7 @@ public static class TillEndpoints
         }).TillDevice().RequireRateLimiting("signin").WithMetadata(new OwnTransaction());
 
         // Everything a till needs to sell on its own. Costs are never sent here, nor are customers' balances, addresses or birthdays.
-        till.MapGet("/data", async (Db db, Current me, Versions versions, SettingsStore settings, TimeProvider clock, long? catalog, long? stock) =>
+        till.MapGet("/data", async (Db db, Current me, Versions versions, SettingsStore settings, ReaderLinks links, TimeProvider clock, long? catalog, long? stock) =>
         {
             var t = me.Till!;
             var now = clock.GetUtcNow().UtcDateTime;
@@ -132,6 +132,7 @@ public static class TillEndpoints
             {
                 CatalogVersion = cv, StockVersion = sv, ServerTime = now,
                 Till = new { t.Id, t.Number, t.Name, t.LastReceiptSeq }, Shift = shift, Catalog = catalogPart, Stock = stockPart,
+                Reader = await ReaderOf(db, links, t),
             };
         }).TillDevice();
 
@@ -265,6 +266,14 @@ public static class TillEndpoints
         till.MapPost("/claim", (EpcsBody b, Current me, RfidService rfid) => rfid.Claim(b.Epcs, me.Till!)).TillStaff();
         till.MapPost("/release", async (EpcsBody b, Current me, RfidService rfid) => { await rfid.Release(b.Epcs, me.Till!); return Results.NoContent(); }).TillDevice();
 
+        // What lies on this till's own readers now. The live reads tell each tag once, so they stay silent about what was there before, such as the items of a return.
+        till.MapGet("/reads/now", async (Db db, Current me, RfidFeed feed, TimeProvider clock) =>
+        {
+            var mine = await db.RfidReaders.AsNoTracking().Where(r => r.TillId == me.Till!.Id && r.Purpose == "till" && r.Active).Select(r => r.Id).ToListAsync();
+            var since = clock.GetUtcNow().UtcDateTime.AddSeconds(-10); // a weak tag answers only now and then
+            return new { Readers = mine.Count, Epcs = mine.SelectMany(id => feed.Heard(id, since)).Distinct() };
+        }).TillStaff();
+
         // Live tag reads for this till, pushed as they happen.
         till.MapGet("/reads", async (long? since, HttpContext ctx, Current me, RfidFeed feed) =>
         {
@@ -281,6 +290,20 @@ public static class TillEndpoints
                 await ctx.Response.Body.FlushAsync(ctx.RequestAborted);
             }
         }).TillStaff();
+    }
+
+    /// <summary>How many readers this till has, what is wrong when none of them works, and, when it has none, which tills of the store do. Then a till can say why it reads nothing.</summary>
+    private static async Task<object> ReaderOf(Db db, ReaderLinks links, Till till)
+    {
+        var all = await db.RfidReaders.AsNoTracking().Where(r => r.StoreId == till.StoreId && r.Purpose == "till" && r.Active)
+            .Select(r => new { r.Id, r.TillId, Till = db.Tills.Where(t => t.Id == r.TillId).Select(t => t.Name).FirstOrDefault() }).ToListAsync();
+        var states = all.Where(r => r.TillId == till.Id).Select(r => links.State(r.Id)).ToList();
+        return new
+        {
+            Here = states.Count,
+            Problem = states.Count > 0 && states.All(s => s?.Kind == "problem") ? states[0]!.Text : null,
+            At = states.Count > 0 ? [] : all.Select(r => r.Till).OfType<string>().Distinct().Order().ToArray(),
+        };
     }
 
     private static T Read<T>(TillEvent e) => e.Data.Deserialize<T>(Json) ?? throw new JsonException();

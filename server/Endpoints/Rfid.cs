@@ -219,7 +219,7 @@ public static class RfidEndpoints
             (await db.RfidReaders.AsNoTracking().Where(r => me.User!.StoreId == null || r.StoreId == me.User.StoreId).OrderBy(r => r.Name).ToListAsync())
             .Select(r => new { r.Id, r.Name, r.StoreId, r.Purpose, r.TillId, r.Active, r.LastSeenAt, r.Address, r.Antennas, r.Power, r.Siren, State = r.Active && r.Address != "" ? links.State(r.Id) : null })).Needs(Perm.Rfid, Perm.Stock);
 
-        // Tries a D2184 before it is saved. It waits for the reader, so it must not hold up anyone's change.
+        // Tries a D2184B before it is saved. It waits for the reader, so it must not hold up anyone's change.
         rfid.MapPost("/readers/test", async (ReaderTestBody b, Db db, ReaderLinks links, CancellationToken stop) =>
         {
             var address = D2184Reader.CleanAddress(b.Address) ?? throw BadAddress();
@@ -288,13 +288,14 @@ public static class RfidEndpoints
             return new { Key = key };
         }).Needs(Perm.Rfid);
 
-        rfid.MapGet("/readers/{id:guid}/reads", async (Guid id, long? since, Db db, Current me, RfidFeed feed) =>
+        // A scan. The first call says when it began and the next ones ask for everything heard from then on.
+        rfid.MapGet("/readers/{id:guid}/reads", async (Guid id, long? from, Db db, Current me, RfidFeed feed, ReaderLinks links, TimeProvider clock) =>
         {
             var r = await db.RfidReaders.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id) ?? throw Refuse.NotFound("That reader");
             me.NeedStore(r.StoreId);
-            // The first look gets what lies there already. Those tags were told once and would otherwise stay silent until they are lifted.
-            var seq = feed.Latest;
-            return new { Seq = seq, Reads = (since is { } s ? feed.Since(id, s).Select(x => x.Epc) : feed.Present(id)).Distinct().Select(epc => new { Epc = epc }) };
+            var at = clock.GetUtcNow().ToUnixTimeMilliseconds();
+            var heard = from is { } f ? feed.Heard(id, DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(f, 0, at)).UtcDateTime) : [];
+            return new { At = at, Reads = heard.Select(epc => new { Epc = epc }), State = r.Active && r.Address != "" ? links.State(id) : null };
         }).Needs(Perm.Rfid, Perm.Stock);
 
         rfid.MapGet("/alerts", async (Guid? storeId, bool? open, Db db, Current me) =>
@@ -358,7 +359,7 @@ public static class RfidEndpoints
         r.StoreId = b.StoreId; r.Purpose = b.Purpose; r.TillId = b.Purpose == "till" ? b.TillId : null; r.Active = b.Active;
         r.Address = string.IsNullOrWhiteSpace(b.Address) ? "" : D2184Reader.CleanAddress(b.Address) ?? throw BadAddress();
         r.Siren = b.Purpose != "door" || r.Address == "" ? 0 : b.Siren is 0 or 3 or 4 ? b.Siren : throw new Refuse("reader.siren", "A siren is on output 3 or 4 of the reader.");
-        if (r.Address == "" && b.Purpose == "shelf") throw new Refuse("reader.shelf", "A shelf reader must be a D2184 on a cable. It has to look all the time to notice that something was taken.");
+        if (r.Address == "" && b.Purpose == "shelf") throw new Refuse("reader.shelf", "A shelf reader must be a D2184B on a cable. It has to look all the time to notice that something was taken.");
         if (r.Address == "") return;
         if (await db.RfidReaders.Where(x => x.Address == r.Address && x.Active && x.Id != r.Id).Select(x => x.Name).FirstOrDefaultAsync() is { } other && r.Active) throw new Refuse("reader.address", $"\"{other}\" uses that address already.", 409);
         var antennas = (b.Antennas ?? "1").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().Order().ToArray();

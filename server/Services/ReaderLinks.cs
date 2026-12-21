@@ -8,7 +8,7 @@ namespace SmaRetail.Services;
 public sealed record ReaderState(string Kind, string Text);
 
 /// <summary>
-/// Keeps a line open to every D2184 that has an address, reads its tags and passes them on, as if the reader had sent them itself.
+/// Keeps a line open to every D2184B that has an address, reads its tags and passes them on, as if the reader had sent them itself.
 /// A reader that is switched off or unplugged is tried again until it answers.
 /// </summary>
 public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILogger<ReaderLinks> log, TimeProvider clock) : BackgroundService
@@ -107,7 +107,7 @@ public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILog
             var missing = new List<int>();
             foreach (var antenna in antennas)
             {
-                if (await reader.Read(antenna, stop) is not { } reads) { missing.Add(antenna); continue; }
+                if (await reader.Read(antenna, stop, epc => feed.Hear(link.Id, epc)) is not { } reads) { missing.Add(antenna); continue; }
                 var fresh = feed.Fresh(link.Id, reads);
                 var now = Environment.TickCount64;
                 if (fresh.Count == 0 && told != long.MinValue && now - told < Beat.TotalMilliseconds) continue;

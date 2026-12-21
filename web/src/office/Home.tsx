@@ -40,7 +40,7 @@ function Start({ done }: { done: NonNullable<Dash['start']> }) {
       <div className="body steps">{steps.map(([ok, title, text, to]) => (
         <Link key={to} to={to} className="btn quiet" style={{ justifyContent: 'flex-start', whiteSpace: 'normal', textAlign: 'left', padding: '9px 10px', minHeight: 56, color: 'var(--ink)' }}>
           <span style={{ color: ok ? 'var(--green-ink)' : 'var(--ink-2)' }}>{ok ? <CircleCheck size={20} aria-label="Done" /> : <Circle size={20} aria-label="To do" />}</span>
-          <span className="grow">{title}<br /><span className="small muted" style={{ fontWeight: 450 }}>{text}</span></span><ChevronRight size={17} /></Link>))}</div></section>
+          <span className="grow">{title}<br /><span className="small muted" style={{ fontWeight: 400 }}>{text}</span></span><ChevronRight size={17} /></Link>))}</div></section>
   )
 }
 
@@ -70,7 +70,7 @@ function WorkTiles({ w, low }: { w: Work; low: number }) {
       <Tile icon={<Boxes size={20} />} tone="green" to="/stock?show=in" label="Items in stock" value={count(w.inStock)} note="Sizes and colours counted separately" />
       <Tile icon={<PackageMinus size={20} />} tone="amber" to="/stock?show=low" label="Running low" value={count(low)} note="Order more of these" />
       <Tile icon={<PackageX size={20} />} tone="red" to="/stock?show=out" label="Out of stock" value={count(w.out)} note="Nothing left to sell" />
-      {w.tags !== null && <Tile icon={<Nfc size={20} />} tone="blue" to="/stock/rfid?view=tags" label="RFID tags in stock" value={count(w.tags)} note="One for each tagged item" />}
+      {w.tags !== null && <Tile icon={<Nfc size={20} />} tone="plain" to="/stock/rfid?view=tags" label="RFID tags in stock" value={count(w.tags)} note="One for each tagged item" />}
     </div>
   )
 }
@@ -96,7 +96,7 @@ function Arriving({ w, today }: { w: Work; today: string }) {
   ]
   if (!can('stock', 'purchasing')) return null
   return <section className="card"><header><h2>Arriving and unfinished</h2></header>{rows.length === 0 ? <Empty icon={<CircleCheck size={34} strokeWidth={1.5} />}>Nothing on the way.</Empty>
-    : <div className="body stack tight">{rows.map(([id, title, text, to, late]) => <Link key={id} to={to} className="btn quiet block" style={{ justifyContent: 'flex-start', whiteSpace: 'normal', textAlign: 'left', padding: '9px 10px', minHeight: 56, color: 'var(--ink)' }}><span className="grow">{title}<br /><span className="small muted" style={{ fontWeight: 450 }}>{text}</span></span>{late && <Tag kind="warn">Late</Tag>}<ChevronRight size={17} /></Link>)}</div>}</section>
+    : <div className="body stack tight">{rows.map(([id, title, text, to, late]) => <Link key={id} to={to} className="btn quiet block" style={{ justifyContent: 'flex-start', whiteSpace: 'normal', textAlign: 'left', padding: '9px 10px', minHeight: 56, color: 'var(--ink)' }}><span className="grow">{title}<br /><span className="small muted" style={{ fontWeight: 400 }}>{text}</span></span>{late && <Tag kind="warn">Late</Tag>}<ChevronRight size={17} /></Link>)}</div>}</section>
 }
 
 export default function Home() {
@@ -122,10 +122,10 @@ export default function Home() {
       {d.start && <Start done={d.start} />}
       {today && (
         <div className="tiles">
-          <Tile icon={<Receipt size={20} />} tone="petrol" label="Sales today" value={rs(today.total)} note={plural(today.count, 'sale')} />
-          <Tile icon={<ShoppingBasket size={20} />} tone="blue" label="Average sale" value={rs(today.count ? Math.round(today.total / today.count / 100) * 100 : 0)} note="Today" />
-          {today.profit !== null && <Tile icon={<TrendingUp size={20} />} tone="green" label="Gross profit today" value={rs(today.profit)} note="After tax and cost of goods" />}
-          {d.owedToUs !== null && <Tile icon={<HandCoins size={20} />} tone="amber" to="/money/owed" label="Customers owe you" value={rsShort(d.owedToUs)} note={`You owe suppliers ${rsShort(d.weOwe ?? 0)}`} />}
+          <Tile icon={<Receipt size={20} />} tone="plain" label="Sales today" value={rs(today.total)} note={plural(today.count, 'sale')} />
+          <Tile icon={<ShoppingBasket size={20} />} tone="plain" label="Average sale" value={rs(today.count ? Math.round(today.total / today.count / 100) * 100 : 0)} note="Today" />
+          {today.profit !== null && <Tile icon={<TrendingUp size={20} />} tone="plain" label="Gross profit today" value={rs(today.profit)} note="After tax and cost of goods" />}
+          {d.owedToUs !== null && <Tile icon={<HandCoins size={20} />} tone="plain" to="/money/owed" label="Customers owe you" value={rsShort(d.owedToUs)} note={`You owe suppliers ${rsShort(d.weOwe ?? 0)}`} />}
         </div>
       )}
       {!d.days && <Quick />}
@@ -144,7 +144,7 @@ export default function Home() {
           <section className="card"><header><h2>Needs attention</h2></header>
             {shown.length === 0 ? <Empty icon={<CircleCheck size={34} strokeWidth={1.5} />}>Nothing needs attention.</Empty>
               : <div className="body stack tight">{shown.map(([, icon, title, text, to]) => <Link key={title} to={to} className="btn quiet block" style={{ justifyContent: 'flex-start', whiteSpace: 'normal', textAlign: 'left', padding: '9px 10px', minHeight: 56, color: 'var(--ink)' }}>
-                <span style={{ color: 'var(--amber-ink)' }}>{icon}</span><span className="grow">{title}<br /><span className="small muted" style={{ fontWeight: 450 }}>{text}</span></span><ChevronRight size={17} /></Link>)}</div>}
+                <span style={{ color: 'var(--amber-ink)' }}>{icon}</span><span className="grow">{title}<br /><span className="small muted" style={{ fontWeight: 400 }}>{text}</span></span><ChevronRight size={17} /></Link>)}</div>}
           </section>
           {d.work && <Arriving w={d.work} today={d.today} />}
           <section className="card"><header><h2>Tills</h2></header><div className="body stack">{d.tills.map((t) => (

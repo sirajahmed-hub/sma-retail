@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Calculator, CircleHelp, Trash2, Wand2 } from 'lucide-react'
+import { Calculator, CircleHelp, Trash2, Hash } from 'lucide-react'
 import { api, messageOf, query, useApi } from '../lib/api'
 import { money, percent, plural, qty as showQty } from '../lib/format'
 import { Btn, Check, Field, FormModal, ItemPicker, itemName, Modal, MoneyBox, Notice, PercentBox, QtyBox, useToast, useTry } from '../lib/ui'
@@ -89,9 +89,9 @@ export function NewItem({ first, onClose, onSaved }: { first?: ItemForm; onClose
       <form ref={form} className="stack new-item" noValidate onSubmit={(e) => { e.preventDefault(); void save() }}>
         {done && <Notice kind="good">{done} You can enter the next item now.</Notice>}
         <div className="need">
-          <label htmlFor="ni-code">SKU</label><div className="row"><input id="ni-code" data-first="" className="input mono" maxLength={40} autoComplete="off" spellCheck={false} placeholder="Type it or scan the barcode" value={v.sku} onChange={(e) => putV({ sku: e.target.value.toUpperCase() })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('ni-name')?.focus() } }} /><Btn icon={<Wand2 size={16} />} onClick={code}>Suggest A SKU</Btn></div>
+          <label htmlFor="ni-code">SKU</label><div className="row"><input id="ni-code" data-first="" className="input mono" maxLength={40} autoComplete="off" spellCheck={false} placeholder="Type it or scan the barcode" value={v.sku} onChange={(e) => putV({ sku: e.target.value.toUpperCase() })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('ni-name')?.focus() } }} /><Btn icon={<Hash size={16} />} onClick={code}>Suggest A SKU</Btn></div>
           <label htmlFor="ni-name">Description</label><input id="ni-name" className="input" maxLength={120} value={f.name} onChange={(e) => put({ name: e.target.value })} />
-          <label htmlFor="ni-price">Regular Price</label><div className="row"><MoneyBox id="ni-price" value={v.price} onChange={(p) => putV({ price: p })} style={{ maxWidth: 160 }} /><Btn square aria-label="Calculator" title="Calculator" icon={<Calculator size={18} />} onClick={() => setOpen('calc')} /><Btn icon={<Wand2 size={16} />} onClick={price}>Suggest A Price</Btn></div>
+          <label htmlFor="ni-price">Regular Price</label><div className="row"><MoneyBox id="ni-price" value={v.price} onChange={(p) => putV({ price: p })} style={{ maxWidth: 160 }} /><Btn square aria-label="Calculator" title="Calculator" icon={<Calculator size={18} />} onClick={() => setOpen('calc')} /><Btn icon={<Hash size={16} />} onClick={price}>Suggest A Price</Btn></div>
           <label htmlFor="ni-stock">Qty In Stock</label>{stock ? <div className="row wrap">{matrix && f.variants.length > 1 ? <span className="num">{showQty(counted)} in all sizes</span> : <QtyBox id="ni-stock" placeholder="0" value={v.inStock} onChange={(n) => putV({ inStock: n })} style={{ maxWidth: 160 }} />}{!f.soldByWeight && <Check checked={epcs} onChange={setEpcs}>Give each piece its own EPC (RFID)</Check>}</div>
             : <span className="muted small">{!goods ? 'It has no stock to count.' : f.serialized ? 'Save it first. Then press “Add stock” and scan the serial numbers.' : f.trackExpiry ? 'Save it first. Then press “Add stock” and type the expiry date.' : 'Someone who may add stock enters it.'}</span>}
         </div>

@@ -97,7 +97,7 @@ function Setup({ onDone }: { onDone: () => Promise<void> }) {
           <Field label="Password again"><input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></Field>
         </div>
         {error && <Notice kind="bad">{error}</Notice>}
-        <Btn look="gold" size="big" block type="submit" busy={busy}>Set up</Btn>
+        <Btn look="primary" size="big" block type="submit" busy={busy}>Set up</Btn>
       </form>
     </Door>
   )
@@ -171,19 +171,19 @@ function Shell({ children }: { children: ReactNode }) {
       <nav className={'side' + (open ? ' open' : '')} aria-label="Main">
         <div className="brand"><img src="/icon.svg" alt="" /><span>{business}<small>SMA Retail V2</small></span></div>
         {mine.map(([to, text, icon], i) => <NavLink key={to} to={to} end={to === '/'} className="page-link" title={i < 9 ? `Alt+${i + 1}` : undefined} aria-keyshortcuts={i < 9 ? `Alt+${i + 1}` : undefined}>{icon}{text}</NavLink>)}
-        {newVersion && <button type="button" className="glass fresh" title="Reloads this page. Save what you are typing first." onClick={() => location.reload()}><RefreshCw size={17} />New version: update</button>}
-        <a className="btn gold" href="/till" title={tills > 1 ? `This browser can open ${tills} tills. It asks which one.` : till ? `This browser is ${till.name}` : 'This browser is not set up as a till yet. It will ask for a set-up code.'}><MonitorSmartphone size={18} />{till && tills === 1 ? `Open ${till.name}` : 'Open the till'}</a>
+        {newVersion && <button type="button" className="bar-btn fresh" title="Reloads this page. Save what you are typing first." onClick={() => location.reload()}><RefreshCw size={17} />New version: update</button>}
+        <a className="btn primary" href="/till" title={tills > 1 ? `This browser can open ${tills} tills. It asks which one.` : till ? `This browser is ${till.name}` : 'This browser is not set up as a till yet. It will ask for a set-up code.'}><MonitorSmartphone size={18} />{till && tills === 1 ? `Open ${till.name}` : 'Open the till'}</a>
         <div className="who stack tight">
           <NavLink to="/account" title="My account: your details, password and PIN"><UserRound size={19} /><span style={{ lineHeight: 1.2 }}>{me.fullName}<br /><span className="small" style={{ color: 'var(--frame-ink-2)' }}>{me.role}</span></span></NavLink>
           <div className="row" style={{ padding: '0 4px 4px' }}>
-            <button type="button" className="glass grow" onClick={signOut}>Log out</button>
-            <button type="button" className="glass hide-m" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setKeys(true)}><Keyboard size={17} /></button>
-            <button type="button" className="glass" aria-label={look === 'dark' ? 'Use light colours' : 'Use dark colours'} title={look === 'dark' ? 'Use light colours' : 'Use dark colours'} onClick={() => { setTheme(look === 'dark' ? 'light' : 'dark'); setLook(theme()) }}>{look === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
+            <button type="button" className="bar-btn grow" onClick={signOut}>Log out</button>
+            <button type="button" className="bar-btn hide-m" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setKeys(true)}><Keyboard size={17} /></button>
+            <button type="button" className="bar-btn" aria-label={look === 'dark' ? 'Use light colours' : 'Use dark colours'} title={look === 'dark' ? 'Use light colours' : 'Use dark colours'} onClick={() => { setTheme(look === 'dark' ? 'light' : 'dark'); setLook(theme()) }}>{look === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
           </div>
         </div>
       </nav>
       <div style={{ display: 'contents' }}>
-        <div className="menu-btn"><button type="button" className="glass" aria-label="Menu" onClick={() => setOpen(true)}><Menu size={19} /></button><b>{business}</b></div>
+        <div className="menu-btn"><button type="button" className="bar-btn" aria-label="Menu" onClick={() => setOpen(true)}><Menu size={19} /></button><b>{business}</b></div>
         {open && <div style={{ position: 'fixed', inset: 0, zIndex: 19 }} onClick={() => setOpen(false)} />}
         <main className="main">
           <div className="row wrap no-print" style={{ maxWidth: 1240, margin: '0 auto', padding: '14px 28px 0', marginBottom: -8 }}>

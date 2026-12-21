@@ -5,7 +5,6 @@ import { Door as Frame } from '../lib/door'
 import { useNewVersion } from '../lib/offline'
 import { Btn, Field, Notice, useToast } from '../lib/ui'
 import { till, useTill, type TillChoice } from './engine'
-import { Keypad, typeKey } from './dialogs'
 import { Sell } from './Sell'
 
 let started = false
@@ -111,7 +110,6 @@ function SignIn({ onChange }: { onChange: () => void }) {
   const say = useToast()
   const [code, setCode] = useState('')
   const [pin, setPin] = useState('')
-  const [at, setAt] = useState<'code' | 'pin'>('code')
   const [error, setError] = useState('')
   const pinBox = useRef<HTMLInputElement>(null)
   const ready = code.length > 0 && pin.length >= 6
@@ -123,7 +121,7 @@ function SignIn({ onChange }: { onChange: () => void }) {
   }
   const clock = async () => {
     setError('')
-    try { const r = await api<{ fullName: string; in: boolean }>('/till/clock', { body: { staffCode: code, pin } }); say(`${r.fullName} is clocked ${r.in ? 'in' : 'out'}`); setCode(''); setPin(''); setAt('code') } catch (e) { setError(messageOf(e)); setPin('') }
+    try { const r = await api<{ fullName: string; in: boolean }>('/till/clock', { body: { staffCode: code, pin } }); say(`${r.fullName} is clocked ${r.in ? 'in' : 'out'}`); setCode(''); setPin('') } catch (e) { setError(messageOf(e)); setPin('') }
   }
   return (
     <Door title="Sign in to sell">
@@ -132,12 +130,11 @@ function SignIn({ onChange }: { onChange: () => void }) {
       {s.cart.lines.length > 0 && <Notice>There is an unfinished sale in the cart. It will still be there.</Notice>}
       <form className="stack" onSubmit={(e) => e.preventDefault()}>
         <div className="grid2">
-          <Field label="Staff number"><input autoFocus data-first inputMode="numeric" autoComplete="off" maxLength={8} value={code} onFocus={() => setAt('code')} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); pinBox.current?.focus() } }} /></Field>
-          <Field label="PIN"><input ref={pinBox} type="password" inputMode="numeric" autoComplete="off" maxLength={10} value={pin} onFocus={() => setAt('pin')} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} /></Field>
+          <Field label="Staff number"><input autoFocus data-first inputMode="numeric" autoComplete="off" maxLength={8} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); pinBox.current?.focus() } }} /></Field>
+          <Field label="PIN"><input ref={pinBox} type="password" inputMode="numeric" autoComplete="off" maxLength={10} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} /></Field>
         </div>
-        <Keypad dot={false} onKey={(k) => (at === 'pin' ? setPin((p) => typeKey(p, k).slice(0, 10)) : setCode((p) => typeKey(p, k).slice(0, 8)))} />
         {error && <Notice kind="bad">{error}</Notice>}
-        <Btn look="gold" size="big" block type="submit" disabled={!ready} onClick={go}>Sign in</Btn>
+        <Btn look="primary" size="big" block type="submit" disabled={!ready} onClick={go}>Sign in</Btn>
         <div className="row between"><Btn look="quiet" size="small" icon={<Clock size={16} />} disabled={!ready || !s.online} onClick={clock}>Clock in or out</Btn>{several && <Btn look="quiet" size="small" icon={<ArrowLeftRight size={16} />} onClick={onChange}>Change till</Btn>}</div>
       </form>
     </Door>
