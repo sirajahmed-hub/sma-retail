@@ -214,7 +214,14 @@ export function Confirm({ title, children, action, onYes, onClose, look = 'dange
 
 // ---------- tables ----------
 
-export type Col<T> = { head: string; n?: boolean; cell: (row: T) => ReactNode; width?: number | string }
+export type Col<T> = { head: string; n?: boolean; cell: (row: T) => ReactNode; width?: number | string; tint?: boolean
+  /** What "Find by" must say for this column to come first. With `only`, it is not shown otherwise. */
+  by?: By; only?: boolean }
+/** The columns for one way of finding: what is searched in comes first, with a tint. */
+export function colsBy<T>(cols: Col<T>[], by: By): Col<T>[] {
+  const first = by ? cols.find((c) => c.by === by) : undefined
+  return [...(first ? [{ ...first, tint: true }] : []), ...cols.filter((c) => c !== first && !c.only)]
+}
 type TableProps<T> = {
   rows: T[] | undefined; cols: Col<T>[]; rowKey: (r: T) => string; onRow?: (r: T) => void; loading?: boolean; error?: string; empty: ReactNode; off?: (r: T) => boolean; foot?: ReactNode
   /** What the rows are called under the list. */
@@ -237,12 +244,12 @@ export function Table<T>({ rows: every, cols, rowKey, onRow, loading, error, emp
       {loading && <div className="loading" />}
       {rows && rows.length > 0 && (
         <table className="list">
-          <thead><tr>{cols.map((c, i) => <th key={i} scope="col" className={c.n ? 'n' : ''} style={{ width: c.width }}>{c.head}</th>)}</tr></thead>
+          <thead><tr>{cols.map((c, i) => <th key={i} scope="col" className={(c.n ? 'n' : '') + (c.tint ? ' tint' : '')} style={{ width: c.width }}>{c.head}</th>)}</tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={rowKey(r)} className={[onRow && 'link', off?.(r) && 'off'].filter(Boolean).join(' ')} tabIndex={onRow ? 0 : undefined}
                 onClick={onRow && ((e) => { if (!(e.target as HTMLElement).closest('button, a, input')) onRow(r) })} onKeyDown={onRow && ((e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onRow(r) })}>
-                {cols.map((c, i) => <td key={i} className={c.n ? 'n' : ''}>{c.cell(r)}</td>)}
+                {cols.map((c, i) => <td key={i} className={(c.n ? 'n' : '') + (c.tint ? ' tint' : '')}>{c.cell(r)}</td>)}
               </tr>
             ))}
           </tbody>

@@ -12,13 +12,23 @@ public sealed class PretendReader : IAsyncDisposable
     private TcpListener _listener;
     private Task _work;
     public volatile string[] Tags = [];
+    /// <summary>What lies before each antenna and how strongly it answers, in dBm, when the antennas do not all see the same.</summary>
+    public volatile Dictionary<int, (string Epc, int Rssi)[]>? Each;
+    /// <summary>The power each antenna was last read with.</summary>
+    public readonly System.Collections.Concurrent.ConcurrentDictionary<int, int> PowerAt = new();
     public volatile int[] Antennas = [1];
     /// <summary>Spoils the checksum of the next tag message.</summary>
     public volatile bool Garble;
     public volatile bool Silent;
     public volatile int Power, Connections;
-    /// <summary>The output that is switched on, or 0.</summary>
+    /// <summary>Every beep setting it was sent. The real one writes each into its lasting memory.</summary>
+    public readonly System.Collections.Concurrent.ConcurrentQueue<int> Beeps = new();
+    /// <summary>The outputs that are switched on: 0, 3, 4, or 34 for both.</summary>
     public volatile int Output;
+    /// <summary>Whether it says by itself that a socket is empty. The shop's own reader does not.</summary>
+    public volatile bool OwnCheck = true;
+    /// <summary>How often it was told to read with an empty socket.</summary>
+    public volatile int SentIntoNothing;
     /// <summary>While this is set, tags are told but the round does not end, as with a crowd of tags.</summary>
     public volatile TaskCompletionSource? Hold;
     public int Port { get; }
@@ -64,13 +74,20 @@ public sealed class PretendReader : IAsyncDisposable
                 {
                     case 0x72: Say(6, 9); break;
                     case 0x66: Power = m.Data[0]; Say(0x10); break;
-                    case 0x61: Output = m.Data[1] == 1 ? m.Data[0] : 0; Say(0x10); break;
+                    case 0x7A: Beeps.Enqueue(m.Data[0]); Say(0x10); break;
+                    case 0x61:
+                        var others = Output == 34 ? 7 - m.Data[0] : Output == m.Data[0] ? 0 : Output;
+                        Output = m.Data[1] == 0 ? others : others == 0 ? m.Data[0] : 34;
+                        Say(0x10); break;
+                    case 0x79: Say(1, 7, 57); break;
+                    case 0x7E: Say(Antennas.Contains(antenna) ? (byte)22 : (byte)2); break;
                     case 0x74: antenna = m.Data[0] + 1; Say(antenna > 4 ? (byte)0x47 : (byte)0x10); break;
-                    case 0x89 when !Antennas.Contains(antenna): Say(0x22); break;
+                    case 0x89 when !Antennas.Contains(antenna): SentIntoNothing++; if (OwnCheck) Say(0x22); else Say((byte)(antenna - 1), 0, 40, 0, 0, 0, 0); break;
                     case 0x89:
-                        foreach (var t in Tags)
+                        PowerAt[antenna] = Power;
+                        foreach (var (t, rssi) in Each is { } each ? each.GetValueOrDefault(antenna, []) : [.. Tags.Select(t => (t, -50))])
                         {
-                            Say([(byte)(antenna - 1), 0x30, 0x00, .. Convert.FromHexString(t), 79]);
+                            Say([(byte)(antenna - 1), 0x30, 0x00, .. Convert.FromHexString(t), (byte)(rssi + 129)]);
                             if (Garble) { answer[^1] ^= 0x55; Garble = false; }
                         }
                         if (Hold is { } hold) { await s.WriteAsync(answer.ToArray(), stop.Token); answer.Clear(); await hold.Task.WaitAsync(stop.Token); }
@@ -316,6 +333,9 @@ public class ReaderTests(Shop shop)
         Assert.True((bool)good["ok"]!);
         Assert.Equal(3, (int)good["tags"]!);
         Assert.Contains("Antennas connected: 1, 2", (string)good["text"]!);
+        reader.OwnCheck = false; // measured, not believed
+        Assert.Equal([1, 2], (await owner.Post("/rfid/readers/test", new { address = reader.Address })).Ok()["antennas"].AsArray().Select(a => (int)a!));
+        Assert.Equal(0, reader.SentIntoNothing);
         await reader.Unplug();
         var gone = (await owner.Post("/rfid/readers/test", new { address = reader.Address })).Ok();
         Assert.False((bool)gone["ok"]!);
@@ -334,7 +354,10 @@ public class ReaderTests(Shop shop)
         (await owner.Post("/rfid/readers", Body("192.168.0.178", power: 40))).Is(400, "reader.power");
         await using var reader = new PretendReader();
         var id = await Add(reader, "stock");
-        (await owner.Post("/rfid/readers", Body(reader.Address))).Is(409, "reader.address");
+        var twice = await owner.Post("/rfid/readers", Body(reader.Address));
+        twice.Is(409, "reader.address");
+        Assert.Contains("connected already", (string)twice.Body!["title"]!);
+        Assert.Contains("at Lahore", (string)twice.Body!["title"]!);
         await Off(id);
     }
 }

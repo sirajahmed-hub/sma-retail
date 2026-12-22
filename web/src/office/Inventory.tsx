@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ChevronUp, Copy, FileUp, Nfc, PackagePlus, PackageSearch, Plus, Printer, RotateCcw, Tags, Trash2 } from 'lucide-react'
+import { ChevronUp, Copy, FileUp, Nfc, PackageMinus, PackagePlus, PackageSearch, Plus, Printer, RotateCcw, Tags, Trash2 } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { useLiveApi } from '../lib/live'
 import { Barcode } from '../lib/barcode'
@@ -8,7 +8,7 @@ import { count, dateTime, day, money, percent, plural, qty, rs } from '../lib/fo
 import type { GridCol } from '../lib/grid'
 import type { Mark } from '../lib/levels'
 import { useSearchParams } from '../lib/nav'
-import { Btn, Check, Confirm, Empty, Field, IntBox, ItemPicker, itemName, MoneyBox, Notice, PAGE, Pager, PercentBox, QtyBox, Table, Tag, usePrint, useToast, useTry } from '../lib/ui'
+import { Btn, Check, Confirm, Empty, Field, FormModal, IntBox, ItemPicker, itemName, MoneyBox, Notice, PAGE, Pager, PercentBox, QtyBox, Table, Tag, usePrint, useToast, useTry } from '../lib/ui'
 import { CategorySelect, type Category } from './category'
 import { CheckStock, Thumb } from './CheckStock'
 import { ImportItems } from './ImportItems'
@@ -16,7 +16,7 @@ import { cloneOf, itemBody, itemProblem, marginOf, newSize, priceFor, toForm, ty
 import { LabelDialog, PriceDialog, type LabelItem } from './labels'
 import { KitBox, NewItem, rateName, useTaxInside, type Rate } from './NewItem'
 import { PiecesDone } from './Pieces'
-import { useSession } from './session'
+import { useSession, StoreField, useOneStore } from './session'
 import { AddStock, flagTag, markTag, moveName, statusTag } from './Stock'
 import { allRows, Browse, CloseTool, commonTools, HelpBox, ListSheet, RecordWindow, SaveBar, saveCsv, useRecord, useSheet, type Flagged, type Sheet } from './window'
 
@@ -29,11 +29,11 @@ type Row = Flagged & {
   taxNumber: number; taxBp: number; onHand: number; cost: number | null; avgCost: number | null; epcs: number; epc: string | null; onOrder: number; customerOrders: number; substitute: string | null; tagAlong: string | null; parent: string | null; photo: string | null; year?: { qty: number; gross: number }; moved?: { added: number; sold: number }; mark?: { mark: Mark; where: string }
 }
 type Answer = { total: number; rows: Row[]; years: { id: string; qty: number; gross: number }[]; moves: { id: string; added: number; sold: number }[]; marks: { id: string; mark: Mark; where: string }[] }
-type Figures = { id: string; onHand: number; avgCost: number | null; onOrder: number; orderedOn: string | null; lastShipment: string | null; lastReceived: number | null; lastSupplier: string | null; lastSold: string | null; customerOrders: number; months: { month: number; qty: number; gross: number }[]; year: number; yearQty: number; yearGross: number; lastYearQty: number; lastYearGross: number }
+type Figures = { id: string; onHand: number; epcs: number; epc: string | null; stores: { id: string; name: string; onHand: number }[]; avgCost: number | null; onOrder: number; orderedOn: string | null; lastShipment: string | null; lastReceived: number | null; lastSupplier: string | null; lastSold: string | null; customerOrders: number; months: { month: number; qty: number; gross: number }[]; year: number; yearQty: number; yearGross: number; lastYearQty: number; lastYearGross: number }
 
 const q0 = (n: number) => (n ? qty(n) : ''), m0 = (n: number | null) => (n ? money(n) : '')
 const commissionText = (type: string, n: number) => (!type ? '' : type === 'fixed' ? money(n) : `${percent(n)} of ${type}`)
-const EPC_COL: GridCol<Row> = { key: 'epc', head: 'EPC', w: 262, sort: false, cell: (r) => (r.epc ? <span className="mono">{r.epc}{r.epcs > 1 && ` +${count(r.epcs - 1)}`}</span> : r.kind !== 'standard' || r.soldByWeight ? <span className="muted">—</span> : r.onHand >= 1000 ? <span className="short">none yet</span> : '') }
+const EPC_COL: GridCol<Row> = { key: 'epc', head: 'EPC', w: 262, cell: (r) => (r.epc ? <span className="mono">{r.epc}{r.epcs > 1 && ` +${count(r.epcs - 1)}`}</span> : r.kind !== 'standard' || r.soldByWeight ? <span className="muted">—</span> : r.onHand >= 1000 ? <span className="short">none yet</span> : '') }
 /** The picture, the codes, what was sold and is left, and whether that is low or too much. Then the columns in the order Retail Plus browses them. */
 const cols = (zone: string, cost: boolean, taxInside: boolean): GridCol<Row>[] => [
   { key: 'photo', head: 'Photo', w: 56, mid: true, sort: false, cell: (r) => <Thumb id={r.productId} at={r.photo} name={r.name} colour={r.deptColour} /> }, { key: 'name', head: 'Description', w: 210, cell: (r) => r.name }, { key: 'size', head: 'Size', w: 92, cell: (r) => r.label },
@@ -52,14 +52,14 @@ const cols = (zone: string, cost: boolean, taxInside: boolean): GridCol<Row>[] =
 const withFigures = (d: Answer): Row[] => d.rows.map((r) => ({ ...r, year: d.years.find((y) => y.id === r.id), moved: d.moves.find((m) => m.id === r.id), mark: d.marks.find((m) => m.id === r.id) }))
 
 type Tab = 'browse' | 'detail' | 'sales' | 'pricing' | 'ordering' | 'notes' | 'matrix' | 'kit' | 'special' | 'epc'
-type Open = 'new' | 'clone' | 'del' | 'help' | 'stock' | 'prices' | 'check' | 'import' | null
+type Open = 'new' | 'clone' | 'del' | 'help' | 'stock' | 'reduce' | 'prices' | 'check' | 'import' | null
 const TABS: [Tab, string][] = [['browse', 'Browse'], ['detail', 'Detail'], ['sales', 'Sales'], ['pricing', 'Pricing'], ['ordering', 'Ordering'], ['notes', 'Notes'], ['matrix', 'Matrix'], ['kit', 'Kit'], ['special', 'Special'], ['epc', 'EPC']]
 
 export default function Inventory() {
   const { can, store, zone, business, taxInside } = useSession()
   const [params] = useSearchParams()
   const may = can('products'), seesCost = can('cost')
-  const sheet = useMemo<Sheet<Row>>(() => ({ path: '/inventory', kind: 'items', cols: cols(zone, seesCost, taxInside), sort: 'name', mayFlag: can('products', 'stock', 'purchasing'), name: ['item', 'items'], extra: { storeId: store || undefined }, shape: withFigures as never,
+  const sheet = useMemo<Sheet<Row>>(() => ({ path: '/inventory', kind: 'items', cols: cols(zone, seesCost, taxInside), sort: 'name', mayFlag: can('products', 'stock', 'purchasing'), name: ['item', 'items'], front: { sku: ['code'] }, extra: { storeId: store || undefined }, shape: withFigures as never,
     by: [['', 'Anything'], ['sku', 'SKU'], ['barcode', 'Barcode'], ['name', 'Descrip'], ['dept', 'Dept'], ['supplier', 'Supplier'], ['epc', 'EPC']], show: [['', 'All items'], ['flagged', 'Only ticked'], ['low', 'Only running low'], ['out', 'Only out of stock'], ['high', 'Only high'], ['off', 'Only deleted']] }), [zone, seesCost, store, taxInside]) // eslint-disable-line
   const [tab, setTab] = useState<Tab>(() => (TABS.some(([k]) => k === params.get('tab')) ? (params.get('tab') as Tab) : 'browse'))
   const s = useSheet<Row>(sheet, { q: params.get('q') ?? '', by: params.get('by') ?? '', show: params.get('show') ?? '' }, tab === 'browse')
@@ -112,7 +112,7 @@ export default function Inventory() {
   const ctx = f && v && rec.data ? { f, v, saved: rec.data, put: rec.put, putV, may, seesCost, go: setVid, changed, categories } : null
   return (
     <RecordWindow title="INVENTORY" sub={tab !== 'browse' && f && v && `${f.name}${v.label && `, ${v.label}`} (${v.sku})`} tabs={TABS.map(([k, t]) => [k, t, k !== 'browse' && !here])} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go }} tools={[
-      CloseTool(),
+      CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
       { text: 'Check stock', icon: <PackageSearch size={19} />, act: () => setOpen('check'), title: 'Scan a SKU, a barcode or an EPC to see how many are left' },
       { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Inventory list', () => void list('stock')], ['Price list', () => void list('price')], ['Items to reorder', () => void list('order')], ['Save the list as a file (CSV)', () => void csv()]] },
       { text: 'Labels', icon: <Tags size={19} />, off: !here, act: () => void label(), title: 'Labels for the ticked items, or for this one' },
@@ -126,13 +126,14 @@ export default function Inventory() {
         : <div className="record">{rec.error && !f && <Notice kind="bad">{rec.error}</Notice>}
           {!ctx ? !rec.error && <div className="loading" /> : <>
             {ctx.f.variants.length > 1 && tab !== 'matrix' && <label className="row sizes"><span className="label">Size or colour</span><select className="input" value={ctx.v.key} onChange={(e) => setVid(e.target.value)}>{ctx.f.variants.map((x) => <option key={x.key} value={x.key}>{x.label || x.sku}{x.active ? '' : ' (off)'}</option>)}</select></label>}
-            {tab === 'detail' && <Detail key={ctx.v.key} {...ctx} onStock={() => setOpen('stock')} onEpc={() => setTab('epc')} />}{tab === 'sales' && <SalesTab {...ctx} />}{tab === 'pricing' && <Pricing {...ctx} />}{tab === 'ordering' && <Ordering {...ctx} />}{tab === 'notes' && <NotesTab {...ctx} />}{tab === 'matrix' && <Matrix {...ctx} />}
+            {tab === 'detail' && <Detail key={ctx.v.key} {...ctx} onStock={() => setOpen('stock')} onReduce={() => setOpen('reduce')} onEpc={() => setTab('epc')} />}{tab === 'sales' && <SalesTab {...ctx} />}{tab === 'pricing' && <Pricing {...ctx} />}{tab === 'ordering' && <Ordering {...ctx} />}{tab === 'notes' && <NotesTab {...ctx} />}{tab === 'matrix' && <Matrix {...ctx} />}
             {tab === 'kit' && (ctx.f.kind === 'bundle' ? <KitBox f={ctx.f} put={ctx.put} off={!may} /> : <Empty>This item is not a kit. To sell several items as one, press New and choose the item type KIT.</Empty>)}{tab === 'special' && <Special {...ctx} />}{tab === 'epc' && <Epcs {...ctx} />}</>}
           <SaveBar dirty={rec.dirty} busy={rec.busy} error={f ? rec.error : ''} onSave={() => void save()} onUndo={rec.undo} /></div>}
 
       {(open === 'new' || (open === 'clone' && copy)) && <NewItem first={open === 'clone' ? copy : undefined} onClose={() => { setOpen(null); s.reload() }} onSaved={(name) => { setTab('browse'); s.setShow(''); s.look({ q: name, by: 'name' }) }} />}
       {open === 'del' && here && <Confirm title={here.active ? `Delete ${itemName(here)}?` : `Put ${itemName(here)} back?`} action={here.active ? 'Delete' : 'Put back'} look={here.active ? 'danger' : 'primary'} onClose={() => setOpen(null)} onYes={async () => { await api(`/inventory/${here.id}/active`, { body: { active: !here.active } }); changed() }}>
         <p>{here.active ? 'It leaves the lists and the tills. What was sold stays on record, and you can put it back: press Select, then “Show only deleted”.' : 'It can be sold again, with everything as it was.'}</p>{here.active && here.onHand > 0 && <Notice kind="warn">There are still {qty(here.onHand)} in stock.</Notice>}</Confirm>}
+      {open === 'reduce' && ctx && <ReduceStock c={ctx} onClose={() => setOpen(null)} />}
       {open === 'stock' && ctx && <AddStock first={{ id: ctx.v.id!, name: ctx.f.name, label: ctx.v.label, sku: ctx.v.sku, barcode: ctx.v.barcode, price: ctx.v.price ?? 0, cost: ctx.v.cost, unit: ctx.f.unit, onHand: here?.id === ctx.v.id ? here!.onHand : 0, trackExpiry: ctx.f.trackExpiry, trackRfid: ctx.f.trackRfid, serialized: ctx.f.serialized, soldByWeight: ctx.f.soldByWeight, reorderQty: 0 }} onClose={() => { setOpen(null); changed() }} />}
       {open === 'check' && <CheckStock onClose={() => setOpen(null)} />}
       {open === 'import' && <ImportItems onClose={() => setOpen(null)} onDone={() => { s.reload(); setTab('browse') }} />}
@@ -148,10 +149,43 @@ export default function Inventory() {
 }
 
 type Ctx = { f: ItemForm; v: SizeForm; saved: SavedItem; put: (p: Partial<ItemForm>) => void; putV: (p: Partial<SizeForm>) => void; may: boolean; seesCost: boolean; go: (key: string) => void; changed: () => void; categories?: Category[] }
-const useFigures = (c: Ctx) => { const { data, error } = useLiveApi<Figures[]>(`/products/${c.saved.id}/figures`); return { figures: data?.find((x) => x.id === c.v.id), error } }
+/** Of the store that is shown at the top, like the list. */
+const useFiguresOf = (saved: SavedItem) => { const { store } = useSession(); return useLiveApi<Figures[]>(`/products/${saved.id}/figures` + query({ storeId: store })) }
+const useFigures = (c: Ctx) => { const { data, error } = useFiguresOf(c.saved); return { figures: data?.find((x) => x.id === c.v.id), error } }
+/** Whose stock the big number is, and what the other stores have. Nothing for a shop with one store. */
+export function stockWhere(stores: { id: string; name: string; onHand: number }[], shown: string): { label: string; note: string } {
+  const here = stores.find((s) => s.id === shown)
+  if (stores.length < 2) return { label: 'In Stock', note: '' }
+  if (here) return { label: `In Stock at ${here.name}`, note: `${qty(stores.reduce((n, s) => n + s.onHand, 0))} in all stores` }
+  return { label: 'In Stock in all stores', note: stores.map((s) => `${s.name}: ${qty(s.onHand)}`).join('; ') }
+}
+function InStock({ x }: { x?: Figures }) {
+  const { store } = useSession()
+  const { label, note } = stockWhere(x?.stores ?? [], store)
+  return <div><div className="label">{label}</div><div className="num figure"><span className={x && x.onHand <= 0 ? 'short' : ''}>{x ? qty(x.onHand) : '…'}</span></div>{note && <div className="sub">{note}</div>}</div>
+}
 const Figure = ({ label, children }: { label: string; children: ReactNode }) => <div><div className="label">{label}</div><div className="num figure">{children}</div></div>
 
-function Detail({ f, v, saved, put, putV, may, seesCost, categories, onStock, onEpc, ...rest }: Ctx & { onStock: () => void; onEpc: () => void }) {
+/** Pieces that leave without a sale: broken, expired, lost. The reason stays on record with the name of who did it. */
+function ReduceStock({ c, onClose }: { c: Ctx; onClose: () => void }) {
+  const { figures } = useFigures(c)
+  const [storeId, setStoreId] = useOneStore()
+  const [n, setN] = useState<number | null>(null)
+  const [reason, setReason] = useState('Damaged')
+  const say = useToast()
+  const there = figures?.stores.find((s) => s.id === storeId)?.onHand ?? 0, left = there - (n ?? 0)
+  return (
+    <FormModal title="Reduce stock" action="Reduce stock" width={440} onClose={onClose} disabled={!figures || !n || left < 0 || !reason.trim()} save={async () => { await api('/stock/adjust', { body: { storeId, variantId: c.v.id, qty: -n!, reason } }); say(`${qty(n!)} taken out. ${qty(left)} left.`); c.changed() }}>
+      <p><b>{c.f.name}{c.v.label && `, ${c.v.label}`}</b></p>
+      <StoreField value={storeId} onChange={setStoreId} />
+      <Field label={`How many to take out (${c.f.unit})`} help={!figures ? '' : left < 0 ? undefined : `${qty(there)} in stock${n ? `, ${qty(left)} after this` : ''}.`}><QtyBox autoFocus data-first value={n} onChange={setN} /></Field>
+      {left < 0 && <Notice kind="bad">There are only {qty(there)} in this store.</Notice>}
+      <Field label="Reason" help="Kept on record with your name."><input list="reduce-reasons" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field><datalist id="reduce-reasons">{['Damaged', 'Expired', 'Lost or stolen', 'Used in the shop', 'Entered wrongly before'].map((r) => <option key={r} value={r} />)}</datalist>
+    </FormModal>
+  )
+}
+
+function Detail({ f, v, saved, put, putV, may, seesCost, categories, onStock, onReduce, onEpc, ...rest }: Ctx & { onStock: () => void; onReduce: () => void; onEpc: () => void }) {
   const { can } = useSession()
   const { data: rates } = useApi<Rate[]>('/tax-rates')
   const { data: kinds } = useApi<string[]>('/sub-categories')
@@ -165,7 +199,7 @@ function Detail({ f, v, saved, put, putV, may, seesCost, categories, onStock, on
         {line('Description', <input className="input" maxLength={120} value={f.name} onChange={(e) => put({ name: e.target.value })} />)}
         {line('SKU', <input className="input mono" maxLength={40} value={v.sku} onChange={(e) => putV({ sku: e.target.value.toUpperCase() })} />)}
         {line('Barcode', <input className="input mono" maxLength={60} placeholder="None. The SKU is printed as the barcode." value={v.barcode} onChange={(e) => putV({ barcode: e.target.value.trim() })} />)}
-        {goods && <div className="line"><span>EPC</span><div className="epc-line">{own?.epc ? <><span className="mono">{own.epc}</span>{own.epcs > 1 && <span className="muted small">and {count(own.epcs - 1)} more</span>}</> : <span className="muted">{f.soldByWeight ? 'Sold by weight, so there are no single pieces to give an EPC.' : 'No piece in stock has one yet.'}</span>}{!f.soldByWeight && <a role="button" tabIndex={0} className="btn small" onClick={onEpc} onKeyDown={(e) => e.key === 'Enter' && onEpc()}><Nfc size={15} />{own?.epcs ? 'Show all' : 'Give EPCs'}</a>}</div></div>}
+        {goods && <div className="line"><span>EPC</span><div className="epc-line">{own && !figures ? '…' : figures?.epc ? <><span className="mono">{figures.epc}</span>{figures.epcs > 1 && <span className="muted small">and {count(figures.epcs - 1)} more</span>}</> : <span className="muted">{f.soldByWeight ? 'Sold by weight, so there are no single pieces to give an EPC.' : 'No piece in stock has one yet.'}</span>}{!f.soldByWeight && <a role="button" tabIndex={0} className="btn small" onClick={onEpc} onKeyDown={(e) => e.key === 'Enter' && onEpc()}><Nfc size={15} />{figures?.epcs ? 'Show all' : 'Give EPCs'}</a>}</div></div>}
         {line('Size', <input className="input" maxLength={60} value={v.label} onChange={(e) => putV({ label: e.target.value })} />)}
         {line('Item Type', <input className="input" disabled value={typeOf({ ...f, sizes: f.variants.length })} />)}
         {line('Department', <CategorySelect value={f.categoryId} onChange={(categoryId) => put({ categoryId })} categories={categories} />)}
@@ -176,8 +210,8 @@ function Detail({ f, v, saved, put, putV, may, seesCost, categories, onStock, on
         {goods && line('Location', <input className="input" maxLength={40} placeholder="Shelf or bin" value={v.bin} onChange={(e) => putV({ bin: e.target.value })} />)}
       </div>
       <div className="stack">
-        <div className="figures two">{goods && <Figure label="In Stock"><span className={figures && figures.onHand <= 0 ? 'short' : ''}>{figures ? qty(figures.onHand) : '…'}</span></Figure>}<Figure label="Regular Price">{v.price === null ? '…' : rs(v.price)}</Figure></div>
-        {goods && can('stock') && v.id && <div><a role="button" tabIndex={0} className="btn" onClick={onStock} onKeyDown={(e) => e.key === 'Enter' && onStock()}><PackagePlus size={18} />Add stock</a></div>}
+        <div className="figures two">{goods && <InStock x={figures} />}<Figure label="Regular Price">{v.price === null ? '…' : rs(v.price)}</Figure></div>
+        {goods && can('stock') && v.id && <div className="row wrap"><a role="button" tabIndex={0} className="btn" onClick={onStock} onKeyDown={(e) => e.key === 'Enter' && onStock()}><PackagePlus size={18} />Add stock</a><a role="button" tabIndex={0} className="btn" onClick={onReduce} onKeyDown={(e) => e.key === 'Enter' && onReduce()}><PackageMinus size={18} />Reduce stock</a></div>}
         <div className="grid2 tight"><Field label="Regular Price"><MoneyBox value={v.price} onChange={(price) => putV({ price })} /></Field>{seesCost && f.kind !== 'bundle' && <Field label="Cost Each"><MoneyBox value={v.cost} onChange={(cost) => putV({ cost })} /></Field>}{seesCost && <Field label="Gross Margin"><input disabled className={margin !== null && margin < 0 ? 'short' : ''} value={margin === null ? '' : percent(margin)} /></Field>}{seesCost && goods && <Field label="Average Cost"><input disabled value={figures?.avgCost ? money(figures.avgCost) : ''} /></Field>}</div>
         <Group title="Photo"><PhotoBox value={f.picture} what={f.name} onChange={may ? (picture) => put({ picture }) : undefined} /></Group>
         <div className="label-preview"><Barcode value={v.barcode || v.sku} height={44} /><span className="mono">{v.barcode || v.sku}</span></div>
@@ -239,7 +273,7 @@ function Ordering(c: Ctx) {
   const box = (label: string, value: number, set: (n: number) => void, help?: string) => <Field label={label} help={help}><QtyBox placeholder="0" value={value || null} onChange={(n) => set(n ?? 0)} /></Field>
   return (
     <div className="stack wide">
-      <div className="figures"><Figure label="In Stock">{x ? qty(x.onHand) : '…'}</Figure><Figure label="On Order">{x ? qty(x.onOrder) : '…'}</Figure><Figure label="Ordered on">{x?.orderedOn ? day(x.orderedOn.slice(0, 10)) : '—'}</Figure><Figure label="Back Orders">{x ? qty(x.customerOrders) : '…'}</Figure><Figure label="Last Shipment">{x?.lastShipment ? day(x.lastShipment.slice(0, 10)) : '—'}</Figure><Figure label="Qty Received">{x?.lastReceived ? qty(x.lastReceived) : '—'}</Figure></div>
+      <div className="figures"><InStock x={x} /><Figure label="On Order">{x ? qty(x.onOrder) : '…'}</Figure><Figure label="Ordered on">{x?.orderedOn ? day(x.orderedOn.slice(0, 10)) : '—'}</Figure><Figure label="Back Orders">{x ? qty(x.customerOrders) : '…'}</Figure><Figure label="Last Shipment">{x?.lastShipment ? day(x.lastShipment.slice(0, 10)) : '—'}</Figure><Figure label="Qty Received">{x?.lastReceived ? qty(x.lastReceived) : '—'}</Figure></div>
       {x?.lastSupplier && <p className="muted small">The last shipment, {dateTime(x.lastShipment!, zone)}, came from {x.lastSupplier}.</p>}
       <fieldset className="bare stack wide" disabled={!may}>
         <div className="grid3">{box('Reorder Point', v.reorderPoint, (reorderPoint) => putV({ reorderPoint }), 'Order again when this many are left.')}{box('Reorder Qty', v.reorderQty, (reorderQty) => putV({ reorderQty }), 'How many to order each time.')}{box('Base Stock', v.baseStock, (baseStock) => putV({ baseStock }), 'How many there should be when full.')}{box('Case Qty', v.caseQty, (caseQty) => putV({ caseQty }), 'How many come in one case.')}</div>
@@ -266,17 +300,17 @@ function NotesTab({ f, put, may }: Ctx) {
 
 function Matrix({ f, v, saved, put, may, seesCost, go }: Ctx) {
   const change = (key: string, p: Partial<SizeForm>) => put({ variants: f.variants.map((x) => (x.key === key ? { ...x, ...p } : x)) })
-  const { data } = useLiveApi<Figures[]>(`/products/${saved.id}/figures`)
+  const { data } = useFiguresOf(saved)
   const goods = f.kind === 'standard'
   if (f.kind === 'bundle') return <Empty>A kit has one price and no sizes.</Empty>
   return (
     <div className="stack">
       <p className="muted">Every size and colour of {f.name}. Each has its own SKU, price and stock. Press Open for the other tabs of one size.</p>
       <section className="card"><div className="table-wrap"><table className="list"><thead><tr><th>Size or colour</th><th>SKU</th><th>Barcode</th><th>EPC</th><th className="n">Price</th>{seesCost && <th className="n">Cost</th>}{goods && <th className="n">In stock</th>}<th /></tr></thead>
-        <tbody>{f.variants.map((x) => { const own = saved.variants.find((y) => y.id === x.id); return <tr key={x.key} className={x.active ? '' : 'off'} aria-selected={x.key === v.key}>
+        <tbody>{f.variants.map((x) => { const own = data?.find((y) => y.id === x.id); return <tr key={x.key} className={x.active ? '' : 'off'} aria-selected={x.key === v.key}>
           <td><input className="input" disabled={!may} aria-label="Size or colour" placeholder={f.variants.length === 1 ? 'Only one' : ''} value={x.label} onChange={(e) => change(x.key, { label: e.target.value })} style={{ minWidth: 120 }} /></td><td><input className="input mono" disabled={!may} aria-label="SKU" placeholder="Automatic" value={x.sku} onChange={(e) => change(x.key, { sku: e.target.value.toUpperCase() })} style={{ minWidth: 110 }} /></td><td><input className="input mono" disabled={!may} aria-label="Barcode" value={x.barcode} onChange={(e) => change(x.key, { barcode: e.target.value.trim() })} style={{ minWidth: 130 }} /></td>
           <td className="small mono">{own?.epc}{own && own.epcs > 1 && <div className="sub">and {count(own.epcs - 1)} more</div>}</td><td className="n"><MoneyBox disabled={!may} aria-label="Price" value={x.price} onChange={(price) => change(x.key, { price })} style={{ width: 98 }} /></td>{seesCost && <td className="n"><MoneyBox disabled={!may} aria-label="Cost" value={x.cost} onChange={(cost) => change(x.key, { cost })} style={{ width: 98 }} /></td>}
-          {goods && <td className="n">{x.id ? qty(data?.find((y) => y.id === x.id)?.onHand ?? 0) : 'New'}</td>}<td className="n">{x.id ? <><Btn size="small" onClick={() => go(x.key)} disabled={x.key === v.key}>Open</Btn>{may && f.variants.length > 1 && <Btn size="small" look="quiet" onClick={() => change(x.key, { active: !x.active })}>{x.active ? 'Switch off' : 'Switch on'}</Btn>}</> : <Btn size="small" look="quiet" square aria-label="Remove this line" icon={<Trash2 size={16} />} onClick={() => put({ variants: f.variants.filter((y) => y !== x) })} />}</td></tr> })}</tbody></table></div></section>
+          {goods && <td className="n">{x.id ? own ? qty(own.onHand) : '…' : 'New'}</td>}<td className="n">{x.id ? <><Btn size="small" onClick={() => go(x.key)} disabled={x.key === v.key}>Open</Btn>{may && f.variants.length > 1 && <Btn size="small" look="quiet" onClick={() => change(x.key, { active: !x.active })}>{x.active ? 'Switch off' : 'Switch on'}</Btn>}</> : <Btn size="small" look="quiet" square aria-label="Remove this line" icon={<Trash2 size={16} />} onClick={() => put({ variants: f.variants.filter((y) => y !== x) })} />}</td></tr> })}</tbody></table></div></section>
       {may && <div><Btn icon={<Plus size={17} />} onClick={() => put({ variants: [...f.variants, newSize({ price: v.price, cost: v.cost, reorderPoint: v.reorderPoint, reorderQty: v.reorderQty, bin: v.bin, prices: v.prices, breaks: v.breaks })] })}>Add a size or colour</Btn></div>}
     </div>
   )

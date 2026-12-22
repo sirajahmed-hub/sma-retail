@@ -15,7 +15,7 @@ type Key = { key: string; text: string; act: () => void; off?: boolean; on?: boo
 const heads: Record<Way, string> = { code: 'Code', name: 'Description', dept: 'Department', supplier: 'Supplier', epc: 'EPC or serial number' }
 /** The order of the columns, as Retail Plus has it for each way of finding. The column searched in comes with a tint. */
 const order: Record<Way, string[]> = {
-  code: ['code', 'name', 'size', 'dept', 'supplier'], name: ['code', 'name', 'size', 'dept', 'supplier'],
+  code: ['code', 'name', 'size', 'dept', 'supplier'], name: ['name', 'size', 'code', 'dept', 'supplier'],
   dept: ['dept', 'code', 'name', 'size', 'supplier'], supplier: ['supplier', 'code', 'name', 'size', 'dept'], epc: ['epc', 'code', 'name', 'size', 'dept'],
 }
 const up = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare

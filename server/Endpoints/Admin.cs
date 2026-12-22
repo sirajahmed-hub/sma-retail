@@ -167,11 +167,13 @@ public static class AdminEndpoints
                     "invoice.header" => v.Count(c => c == '\n') < 7,
                     "invoice.footer" => v.Count(c => c == '\n') < 2,
                     "invoice.penalty" => SettingsStore.Percent(v) is not null,
+                    "staff.cashiers" => int.TryParse(v, out var n) && n is >= 1 and <= 99_999,
                     _ => long.TryParse(v, out var n) && n is >= 0 and <= 100_000,
                 };
                 if (!ok) throw new Refuse("setting.value", $"\"{known.Label}\" has a value that is not allowed.");
                 var before = await s.Get(key);
                 if (before == v) continue;
+                if (key == "staff.cashiers" && await s.Cashiers() is var there && there > int.Parse(v)) throw new Refuse("staff.cashiers", $"There are {there:N0} cashiers already. Choose {there:N0} or more, or switch some off first.", 409);
                 await s.Set(key, v);
                 await audit.Write("setting.changed", known.Label, wordy ? "" : $"{before} to {v}");
             }
@@ -204,16 +206,26 @@ public static class AdminEndpoints
 
     private static void MapPeople(RouteGroupBuilder admin)
     {
-        admin.MapGet("/users", async (Db db, Current me) => await db.Users.AsNoTracking().Where(u => me.User!.StoreId == null || u.StoreId == me.User.StoreId).OrderBy(u => u.FullName).Select(u => new
+        admin.MapGet("/users", async (string? q, int? page, int? size, Db db, Current me, SettingsStore settings) =>
         {
-            u.Id, u.UserName, u.FullName, u.Phone, u.StaffCode, u.RoleId, Role = u.Role!.Name, u.StoreId, u.Active, u.TotpEnabled, HasPin = u.PinHash != null, HasPassword = u.PasswordHash != "", u.LastSignInAt, u.LockedUntil,
-            ClockedIn = db.TimeEntries.Any(t => t.UserId == u.Id && t.OutAt == null),
-        }).ToListAsync()).Needs(Perm.Staff);
+            var people = db.Users.AsNoTracking().Where(u => me.User!.StoreId == null || u.StoreId == me.User.StoreId);
+            foreach (var w in Common.Words(q))
+            {
+                var like = Common.Like(w);
+                people = people.Where(u => EF.Functions.Like(u.FullName, like) || EF.Functions.Like(u.UserName, like) || EF.Functions.Like(u.StaffCode, like) || EF.Functions.Like(u.Phone, like) || EF.Functions.Like(u.Role!.Name, like));
+            }
+            var rows = await people.OrderBy(u => u.FullName).ThenBy(u => u.Id).Page(page, size, 200).Select(u => new
+            {
+                u.Id, u.UserName, u.FullName, u.Phone, u.StaffCode, u.RoleId, Role = u.Role!.Name, u.StoreId, u.Active, u.TotpEnabled, HasPin = u.PinHash != null, HasPassword = u.PasswordHash != "", u.LastSignInAt, u.LockedUntil,
+                ClockedIn = db.TimeEntries.Any(t => t.UserId == u.Id && t.OutAt == null),
+            }).ToListAsync();
+            return new { Total = await people.CountAsync(), Rows = rows, Cashiers = await settings.Cashiers(), Most = await settings.Number("staff.cashiers") };
+        }).Needs(Perm.Staff);
 
-        admin.MapPost("/users", async (UserBody b, Db db, Current me, Audit audit) =>
+        admin.MapPost("/users", async (UserBody b, Db db, Current me, Audit audit, SettingsStore settings) =>
         {
             var u = new User();
-            await Fill(u, b, db, me);
+            await Fill(u, b, db, me, settings);
             db.Users.Add(u);
             var once = Secrets.NewCode(16);
             u.PasswordHash = Secrets.Hash(once); u.MustChangePassword = true;
@@ -221,12 +233,12 @@ public static class AdminEndpoints
             return new { u.Id, u.StaffCode, Password = once }; // shown once; must be changed at first sign-in
         }).Needs(Perm.Staff);
 
-        admin.MapPut("/users/{id:guid}", async (Guid id, UserBody b, Db db, Current me, Audit audit) =>
+        admin.MapPut("/users/{id:guid}", async (Guid id, UserBody b, Db db, Current me, Audit audit, SettingsStore settings) =>
         {
             var u = await FindUser(db, me, id);
             var roleBefore = u.Role!.Name;
             if (id == me.UserId && (!b.Active || b.RoleId != u.RoleId)) throw new Refuse("staff.self", "You cannot change your own role or switch yourself off.");
-            await Fill(u, b, db, me);
+            await Fill(u, b, db, me, settings);
             await db.SaveChangesAsync();
             await NeedAnOwner(db);
             if (!u.Active) await db.Sessions.Where(s => s.UserId == id).ExecuteDeleteAsync();
@@ -381,7 +393,7 @@ public static class AdminEndpoints
         r.Name = Common.Text(b.Name, "The role name", 40); r.RequireTwoFactor = b.RequireTwoFactor; r.Permissions = string.Join(',', wanted);
     }
 
-    private static async Task Fill(User u, UserBody b, Db db, Current me)
+    private static async Task Fill(User u, UserBody b, Db db, Current me, SettingsStore settings)
     {
         var name = Common.Text(b.UserName, "The user name", 40).ToLowerInvariant();
         if (!Regex.IsMatch(name, "^[a-z0-9._-]{3,40}$")) throw new Refuse("staff.name", "A user name is 3 to 40 letters, digits, dots or dashes.");
@@ -389,6 +401,10 @@ public static class AdminEndpoints
         if (!role.PermissionSet().IsSubsetOf(me.Perms)) throw new Refuse("auth.denied", "You cannot give someone a role that can do more than yours.", 403);
         if (b.StoreId is { } s) { me.NeedStore(s); if (!await db.Stores.AnyAsync(x => x.Id == s)) throw Refuse.NotFound("That store"); }
         else NeedAllStores(me);
+        // Only someone who becomes a cashier now can go over the limit. Those who are one already can still get a new phone number.
+        if (b.Active && SettingsStore.IsCashier(role) && !(u.Active && u.Role is { } was && SettingsStore.IsCashier(was))
+            && await settings.Number("staff.cashiers") is var most && await settings.Cashiers(u.Id) >= most)
+            throw new Refuse("staff.cashiers", $"You can have {most:N0} {(most == 1 ? "cashier" : "cashiers")}, and all places are taken. Raise the number in Admin, Settings, or switch off someone who left.", 409);
         u.UserName = name; u.FullName = Common.Text(b.FullName, "The name"); u.RoleId = role.Id; u.StoreId = b.StoreId; u.Active = b.Active;
         if (b.Phone is not null) u.Phone = Common.Text(b.Phone, "The phone number", 40, false);
         var code = Common.Text(b.StaffCode, "The staff number", 8, false);

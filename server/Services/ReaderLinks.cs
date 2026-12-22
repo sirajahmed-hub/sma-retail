@@ -5,7 +5,9 @@ using SmaRetail.Data;
 namespace SmaRetail.Services;
 
 /// <param name="Kind">connecting, on or problem.</param>
-public sealed record ReaderState(string Kind, string Text);
+/// <param name="Missing">The antennas in use that nothing is connected to.</param>
+/// <param name="Plugged">All sockets that have an antenna, used or not.</param>
+public sealed record ReaderState(string Kind, string Text, int[]? Missing = null, int[]? Plugged = null);
 
 /// <summary>
 /// Keeps a line open to every D2184B that has an address, reads its tags and passes them on, as if the reader had sent them itself.
@@ -13,16 +15,31 @@ public sealed record ReaderState(string Kind, string Text);
 /// </summary>
 public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILogger<ReaderLinks> log, TimeProvider clock) : BackgroundService
 {
-    private sealed record Link(Guid Id, string Name, string Address, string Antennas, int Power, string Purpose, int Siren);
+    /// <param name="Plan">What each antenna does, in one line, so that a change of any of it is noticed.</param>
+    private sealed record Link(Guid Id, string Name, string Address, int Siren, int? Beep, string Plan)
+    {
+        public required List<Spot> Spots { get; init; }
+        public bool Equals(Link? o) => o is not null && (Id, Name, Address, Siren, Beep, Plan) == (o.Id, o.Name, o.Address, o.Siren, o.Beep, o.Plan);
+        public override int GetHashCode() => (Id, Name, Address, Siren, Beep, Plan).GetHashCode();
+    }
     /// <summary>How long a shelf reader must miss a tag before the piece counts as taken. A tag is easily missed for a moment when someone stands before it.</summary>
     public static readonly TimeSpan Taken = TimeSpan.FromSeconds(20);
+    /// <summary>The siren setting that means ports 3 and 4 together, such as a lamp on one and a siren on the other.</summary>
+    public const int BothPorts = 34;
+    public static int[] Ports(int siren) => siren switch { 0 => [], BothPorts => [3, 4], _ => [siren] };
     private static readonly TimeSpan Sounding = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(50), Beat = TimeSpan.FromSeconds(30), LongestWait = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentDictionary<Guid, ReaderState> _states = new();
+    private readonly ConcurrentDictionary<Guid, bool> _ring = new();
+    /// <summary>The beep each reader was given. It keeps it by itself, and writing it again at every new connection would wear its memory.</summary>
+    private readonly ConcurrentDictionary<Guid, int> _beeps = new();
     private readonly SemaphoreSlim _look = new(0, 1);
 
     public ReaderState? State(Guid reader) => _states.GetValueOrDefault(reader);
+
+    /// <summary>Sounds the siren once, to try it. The reader talks to one program at a time, so it goes over the line that is open already.</summary>
+    public void Ring(Guid reader) => _ring[reader] = true;
 
     /// <summary>Call after a reader was added or changed, so nobody waits for the next look.</summary>
     public void Changed() { try { _look.Release(); } catch (SemaphoreFullException) { } }
@@ -64,8 +81,12 @@ public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILog
     private async Task<Dictionary<Guid, Link>> Wanted(CancellationToken stop)
     {
         using var scope = scopes.CreateScope();
-        return await scope.ServiceProvider.GetRequiredService<Db>().RfidReaders.AsNoTracking().Where(r => r.Active && r.Address != "")
-            .Select(r => new Link(r.Id, r.Name, r.Address, r.Antennas, r.Power, r.Purpose, r.Siren)).ToDictionaryAsync(r => r.Id, stop);
+        var db = scope.ServiceProvider.GetRequiredService<Db>();
+        return (await Spot.Of(db, db.RfidReaders.Where(r => r.Active && r.Address != ""))).GroupBy(x => x.Reader.Id).ToDictionary(g => g.Key, g =>
+        {
+            var (r, spots) = (g.First().Reader, g.Select(x => x.Spot).ToList());
+            return new Link(r.Id, r.Name, r.Address, r.Siren, r.Beep, string.Join(' ', spots)) { Spots = spots };
+        });
     }
 
     private async Task Run(Link link, CancellationToken stop)
@@ -78,9 +99,11 @@ public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILog
             {
                 using var reader = await D2184Reader.Connect(link.Address, stop);
                 var firmware = await reader.Firmware(stop);
-                if (link.Power > 0) await reader.Power(link.Power, stop);
                 log.LogInformation("RFID reader {Name} is connected at {Address}, firmware {Firmware}", link.Name, link.Address, firmware);
                 wait = TimeSpan.FromSeconds(1);
+                if (link.Beep is { } beep && (!_beeps.TryGetValue(link.Id, out var given) || given != beep))
+                    try { await reader.Beep(beep, stop); _beeps[link.Id] = beep; }
+                    catch (ReaderProblem e) { log.LogWarning("The beep of RFID reader {Name} could not be set: {Problem}", link.Name, e.Message); }
                 await ReadOn(reader, link, firmware, stop);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
@@ -97,40 +120,65 @@ public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILog
 
     private async Task ReadOn(D2184Reader reader, Link link, string firmware, CancellationToken stop)
     {
-        var antennas = link.Antennas.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
+        var shared = RfidFeed.Shared(link.Spots);
+        var shelves = link.Spots.Where(s => s.Purpose == "shelf").Select(s => s.Key).Distinct().ToList();
         var told = long.MinValue;
-        var (began, looked, sounds) = (clock.GetUtcNow().UtcDateTime, 0L, 0L);
-        await Siren(reader, link, false, stop); // a line that broke while it sounded
-        while (true)
+        var (began, looked, sounds, power) = (clock.GetUtcNow().UtcDateTime, 0L, 0L, 0);
+        _ring.TryRemove(link.Id, out _);
+
+        async Task Tell(Spot spot, List<ReadIn> reads)
         {
-            if (sounds != 0 && Environment.TickCount64 - sounds > Sounding.TotalMilliseconds) { await Siren(reader, link, false, stop); sounds = 0; }
-            var missing = new List<int>();
-            foreach (var antenna in antennas)
+            var fresh = feed.Fresh(spot.Key, reads);
+            var now = Environment.TickCount64;
+            if (fresh.Count == 0 && told != long.MinValue && now - told < Beat.TotalMilliseconds) return;
+            if (await Pass(link, stop, (s, r) => s.Record(r, spot, fresh))) { await Siren(reader, link, true, stop); sounds = now; }
+            told = now;
+        }
+
+        await Siren(reader, link, false, stop); // a line that broke while it sounded
+        try
+        {
+            while (true)
             {
-                if (await reader.Read(antenna, stop, epc => feed.Hear(link.Id, epc)) is not { } reads) { missing.Add(antenna); continue; }
-                var fresh = feed.Fresh(link.Id, reads);
-                var now = Environment.TickCount64;
-                if (fresh.Count == 0 && told != long.MinValue && now - told < Beat.TotalMilliseconds) continue;
-                if (await Pass(link, stop, (s, r) => s.Record(r, fresh))) { await Siren(reader, link, true, stop); sounds = now; }
-                told = now;
+                if (sounds != 0 && Environment.TickCount64 - sounds > Sounding.TotalMilliseconds) { await Siren(reader, link, false, stop); sounds = 0; }
+                if (_ring.TryRemove(link.Id, out _)) { await Siren(reader, link, true, stop); sounds = Environment.TickCount64; }
+                var missing = new List<Spot>();
+                var counters = new List<(Spot Spot, ReadIn Read)>();
+                foreach (var spot in link.Spots)
+                {
+                    if (spot.Power > 0 && spot.Power != power) { await reader.Power(spot.Power, stop); power = spot.Power; }
+                    if (await reader.Read(spot.Antenna, stop, epc => feed.Hear(spot.Key, epc)) is not { } reads) { missing.Add(spot); continue; }
+                    // Counters that share a reader wait for the whole round, to see who hears each tag best.
+                    if (shared && spot.Purpose == "till") counters.AddRange(reads.Select(r => (spot, r))); else await Tell(spot, reads);
+                }
+                foreach (var (spot, reads) in feed.Nearest(link.Id, counters)) await Tell(spot, reads);
+                if (missing.Exists(s => s.Purpose == "shelf")) began = clock.GetUtcNow().UtcDateTime; // with an antenna off, nobody can say what is gone
+                else if (shelves.Count > 0 && Environment.TickCount64 - looked > 1000)
+                {
+                    looked = Environment.TickCount64;
+                    foreach (var shelf in shelves)
+                        if (feed.Gone(shelf, began, Taken) is { Count: > 0 } gone) await Pass(link, stop, async (s, r) => { await s.Left(r, gone); return false; });
+                }
+                int[] off = [.. missing.Select(s => s.Antenna)];
+                var plugged = new List<int>();
+                for (var socket = 1; socket <= 4; socket++) if (!off.Contains(socket) && await reader.Plugged(socket, stop)) plugged.Add(socket);
+                _states[link.Id] = off.Length == link.Spots.Count ? new("problem", plugged.Count == 0 ? "The reader answers, but no antenna is connected to it." : $"The antenna is in socket {string.Join(" and ", plugged)}, but socket {string.Join(" and ", off)} is the one in use.", off, [.. plugged])
+                    : new("on", $"Connected. Firmware {firmware}.{(off.Length > 0 ? $" No antenna on port {string.Join(" and ", off)}." : "")}", off, [.. plugged]);
+                await Task.Delay(Pause, stop);
             }
-            if (missing.Count > 0) began = clock.GetUtcNow().UtcDateTime; // with an antenna off, nobody can say what is gone
-            else if (link.Purpose == "shelf" && Environment.TickCount64 - looked > 1000)
-            {
-                looked = Environment.TickCount64;
-                if (feed.Gone(link.Id, began, Taken) is { Count: > 0 } gone) await Pass(link, stop, async (s, r) => { await s.Left(r, gone); return false; });
-            }
-            _states[link.Id] = missing.Count == antennas.Count ? new("problem", "The reader answers, but no antenna is connected to it.")
-                : new("on", $"Connected. Firmware {firmware}.{(missing.Count > 0 ? $" No antenna on port {string.Join(" and ", missing)}." : "")}");
-            await Task.Delay(Pause, stop);
+        }
+        finally
+        {
+            // Someone changed or switched off this reader while it sounded. Nobody else would silence it.
+            if (sounds != 0 && stop.IsCancellationRequested) try { using var soon = new CancellationTokenSource(TimeSpan.FromSeconds(2)); await Siren(reader, link, false, soon.Token); } catch (OperationCanceledException) { }
         }
     }
 
     private async Task Siren(D2184Reader reader, Link link, bool on, CancellationToken stop)
     {
-        if (link.Siren == 0) return;
-        try { await reader.Output(link.Siren, on, stop); }
-        catch (ReaderProblem e) { log.LogWarning("The siren on RFID reader {Name} could not be switched: {Problem}", link.Name, e.Message); }
+        foreach (var port in Ports(link.Siren))
+            try { await reader.Output(port, on, stop); }
+            catch (ReaderProblem e) { log.LogWarning("Port {Port} of RFID reader {Name} could not be switched: {Problem}", port, link.Name, e.Message); }
     }
 
     /// <summary>Saves what a reader saw. True when it is a reason to sound the alarm.</summary>

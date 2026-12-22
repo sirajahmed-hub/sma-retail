@@ -16,7 +16,18 @@ public static class BrowseEndpoints
 {
     /// <summary>In the order asked for. Equal rows are kept apart by their id, so no row shows on two pages.</summary>
     public static IQueryable<T> Sort<T>(this IQueryable<T> rows, Expression<Func<T, object?>> by, bool? desc) where T : Entity =>
-        (desc == true ? rows.OrderByDescending(by) : rows.OrderBy(by)).ThenBy(x => x.Id);
+        rows.InOrder(by, desc).ThenBy(x => x.Id);
+
+    /// <summary>In the order of one column. Rows with nothing in it come last, so the first thing seen is what was asked for.</summary>
+    public static IOrderedQueryable<T> InOrder<T>(this IQueryable<T> rows, Expression<Func<T, object?>> by, bool? desc = false)
+    {
+        if (desc == true) return rows.OrderByDescending(by);
+        var value = by.Body is UnaryExpression { NodeType: ExpressionType.Convert } u ? u.Operand : by.Body;
+        if (value.Type != typeof(string) && Nullable.GetUnderlyingType(value.Type) is null) return rows.OrderBy(by);
+        Expression blank = Expression.Equal(value, Expression.Constant(null, value.Type));
+        if (value.Type == typeof(string)) blank = Expression.OrElse(blank, Expression.Equal(value, Expression.Constant("")));
+        return rows.OrderBy(Expression.Lambda<Func<T, bool>>(blank, by.Parameters)).ThenBy(by);
+    }
 
     private sealed record Moves(Guid Item, Guid Store, long Added, long Sold, long TakenOut);
 
@@ -73,9 +84,16 @@ public static class BrowseEndpoints
                 "updated" => v => v.UpdatedAt,
                 _ => v => v.Product!.Name,
             };
-            var first = desc == true ? query.OrderByDescending(order) : query.OrderBy(order);
+            IQueryable<Variant> sorted = query.InOrder(order, desc).ThenBy(v => v.Product!.Name).ThenBy(v => v.Sku);
+            if (sort == "epc")
+            {
+                // The first EPC of every item is found in one go. Asked item by item it takes seconds.
+                var epcs = db.RfidTags.Where(t => (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")).GroupBy(t => t.VariantId).Select(g => new { Id = g.Key, Epc = g.Min(t => t.Epc) });
+                var with = from v in query join e in epcs on v.Id equals e.Id into found from e in found.DefaultIfEmpty() select new { v, e.Epc };
+                sorted = (desc == true ? with.OrderByDescending(x => x.Epc) : with.OrderBy(x => x.Epc == null).ThenBy(x => x.Epc)).ThenBy(x => x.v.Product!.Name).ThenBy(x => x.v.Sku).Select(x => x.v);
+            }
             var total = await query.CountAsync();
-            var rows = await first.ThenBy(v => v.Product!.Name).ThenBy(v => v.Sku).Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 100, 1, 500)).Select(v => new
+            var rows = await sorted.Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 100, 1, 500)).Select(v => new
             {
                 v.Id, v.ProductId, v.Flagged, Photo = db.Photos.Where(p => p.OwnerId == v.ProductId).Select(p => (DateTime?)p.ChangedAt).FirstOrDefault(), v.Product!.Name, v.Sku, v.Barcode, v.Label, v.Product.Kind, v.Product.ServiceType, v.Product.Serialized, v.Product.SoldByWeight, v.Product.Unit, v.Product.SubCategory, v.CaseQty, v.Bin,
                 v.Price, v.Price2, v.Price3, v.Price4, v.Break2, v.Break3, v.Break4, v.ReorderPoint, v.ReorderQty, v.BaseStock, v.ShipWeight, v.CommissionType, v.Commission, v.MaxCommission, v.UpdatedAt, v.Active,

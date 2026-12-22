@@ -116,7 +116,7 @@ Everyone can change their own name, phone, PIN and password.
 - **At the till:** press your name at the top right. **Log out**, beside it, is also the F12 key. If a shift is open or a sale is not finished, it tells you first. An unfinished sale stays on the till. After five minutes with nobody there, the till logs out by itself.
 - **In the office:** press your name at the bottom left.
 
-Changing a PIN or password needs the old one and a connection. Your user name, staff number, role and store are changed by whoever manages staff, in Admin, Staff. A forgotten PIN or password is reset there too.
+Changing a PIN or password needs the old one and a connection. Your user name, staff number, role and store are changed by whoever manages staff, in Admin, Staff. There an admin also sets how many cashiers there can be, up to 99,999. A forgotten PIN or password is reset there too.
 
 Each person signs in only at tills of their own store. Admins, who have no single store, can use any till.
 
@@ -128,11 +128,12 @@ Each person signs in only at tills of their own store. Admins, who have no singl
 
 Inventory, Clients, Suppliers, Orders and Invoices work like the windows of Retail Plus. Each has a row of tools at the top and a **Browse** tab with every record.
 
-- Click a heading to sort by it. Type in **Look For**, and choose with **Find By** what to look in.
+- Click a heading to sort by it. Type in **Look For**, and choose with **Find By** what to look in. That column comes to the front, and the list is sorted by it with the blanks last. **Anything** puts the list back.
 - Tick the box in front of a row to select it. Labels, price changes and printing can use only the ticked rows. The **Select** button ticks everything found, or takes all ticks off.
 - Enter or a double-click opens the record in the other tabs. Change it there and press **Save**.
 - **Split** shows the list twice, to look at two places in it.
 - **Del** switches a record off. It stays on record and can be put back.
+- **Close** goes from an open record back to the list, and from the list to Home.
 
 **New** in Inventory opens New Item Entry. Four fields are enough: SKU, description, price and how many are in stock. It needs the right to change products, because it sets a price. The **EPC** tab shows every single piece of an item with its own EPC.
 
@@ -166,7 +167,7 @@ Every item has three codes:
 | **Barcode** | What the scanner reads. Without one, the SKU is printed as the barcode. |
 | **EPC** | One for every single piece, for the RFID reader. |
 
-Lists of items have a **Find by** choice: SKU, Barcode, Description, Dept, Supplier or EPC. Part of a word or number is enough. EPC also finds serial numbers.
+Lists of items have a **Find by** choice: SKU, Barcode, Description, Dept, Supplier or EPC. Part of a word or number is enough. EPC also finds serial numbers. What you choose comes to the front and sorts the list, before anything is typed.
 
 The till shows no display of items. Type a name and press Enter, or press F2, for the **Find Item** window. **Find By** there chooses what to look in, and sorts the list by it.
 
@@ -206,6 +207,8 @@ Type 50 and the window shows 50 lines, each with its own EPC. The grey EPCs are 
 Items that have serial numbers need one for each piece. Type the first and press **Number the rest in order** if they follow on.
 
 Products with an expiry date always go through a supplier order, so the date is recorded.
+
+**Less than the system says?** Inventory, Detail, **Reduce stock** takes pieces off, with a reason that is kept on record.
 
 ### Importing items from Excel
 
@@ -265,7 +268,7 @@ Every piece has a flag, in the `Flag` column of the `RfidTags` table and in Stoc
 | 0 | Picked by a customer | A shelf reader that no longer sees it, a trolley reader, the till when it is read into the cart |
 | 2 | Sold and paid, with a receipt | The sale |
 
-A piece with flag 1 or 0 that passes a **door** reader is not paid for. The alarm then sounds in the office and at every till of that store, a lamp or siren on the reader's output goes on for 10 seconds, and the item is kept in Door alarms until someone marks it as checked. A piece that was sold by SKU or barcode within the last hour, so that nobody read its EPC, goes out without an alarm, and the door then knows which piece it was.
+A piece with flag 1 or 0 that passes an antenna at the **gate** is not paid for. The alarm then sounds in the office and at every till of that store, a lamp and a siren on ports 3 and 4 of the D2184B go on for 10 seconds, and the item is kept in Door alarms until someone marks it as checked. A piece that was sold by SKU or barcode within the last hour, so that nobody read its EPC, goes out without an alarm, and the door then knows which piece it was.
 
 What customers put back somewhere else keeps flag 0. At the end of the day, open the flag 0 list and press **All are back on the shelf**.
 
@@ -333,33 +336,47 @@ The server connects to this reader by itself. Nothing has to be installed, and t
 2. Connect the reader to the server's computer or network:
    - **Network cable:** a new reader has the address `192.168.0.178`, port `4001`. The computer must have an address that also starts with `192.168.0`, or the reader's address must be changed to fit your network with the program that came with it.
    - **Serial cable:** see in Device Manager, under Ports, which COM port it is.
-3. In Stock, RFID, Readers, press **Add a reader**. Choose the cable, the address, the antennas in use, and what the reader is for.
+3. In Admin, Antennas, press **Connect another device** and choose D2184B. Type the address and give each antenna its place. The same page is in Stock, RFID, Readers.
 4. Press **Test the connection**. It says which antennas are connected and how many tags are in front of them.
 5. Save. The list shows **Connected**, or what is wrong.
 
-What a reader is for:
+**One reader, several people.** Each antenna has its own place and its own range, for example antenna 1 at till 1, antenna 2 at till 2, antenna 3 at the admin's stock desk and antenna 4 at the gate. Whoever signs in at a till uses the antenna of that till. The list **Who has which antenna** shows who that is now.
 
-- **At a till:** its tags go into the cart. A piece that was returned or taken out of the cart is not added again by itself while it still lies there. **Add all items on the reader**, on the empty cart and in the RFID window (F8), adds everything the reader sees.
-- **Counting and adding stock:** its tags go to the stock pages.
-- **On a shelf:** a piece it has not seen for 20 seconds gets flag 0, and flag 1 again when it is back. This needs a D2184B.
-- **On a trolley:** what it reads gets flag 0.
-- **At the door:** an unpaid piece starts the alarm. A siren or lamp can be wired to output 3 or 4 of the reader through a relay.
+**More than 4 antennas.** Admin, Antennas shows which antennas are in use and which are free. When all are in use, connect another device, as many as you need. A D2184B has 4 antennas, a Chainway U300 has 4 or 8. Each D2184B needs its own address. A new one always has `192.168.0.178`, so change it with the maker's program first, with only that reader connected. The page suggests the next free address. A till can have antennas of several readers.
+
+When two counters stand close and both antennas of one reader hear the same item, it goes to the counter that hears it best and stays there. This does not work between two readers, so set counters to Near, 20 dBm. Keep the gate antenna away from the counters, because it warns about everything unpaid that it can read.
+
+What an antenna is for:
+
+- **A till:** its tags go into the cart. A piece that was returned or taken out of the cart is not added again by itself while it still lies there. **Add all items on the reader**, on the empty cart and in the RFID window (F8), adds everything the reader sees.
+- **Stock desk:** its tags go to the stock pages.
+- **Shelf:** a piece it has not seen for 20 seconds gets flag 0, and flag 1 again when it is back. This needs a D2184B.
+- **Trolley:** what it reads gets flag 0.
+- **Gate alarm:** a piece with flag 1 or 0 is not paid for and starts the alarm. Flag 2 goes out in silence.
+
+**The alarm port of the D2184B.** Its protocol knows four ports. 1 and 2 (GPIO1, GPIO2) can only be read. 3 and 4 (GPIO3, GPIO4) can be switched. The alarm switches both, so a lamp can hang on port 3 and a siren on port 4. You can also choose only one of them, or none. The maker says a reader has one relay, or two when it was ordered so. On the shop's own reader both ports click. After saving, press **Test the alarm** and listen for the click. The relay is only a switch, so the siren needs its own 12 V or 24 V supply. The numbers of the pins inside the round plug are not in the maker's open papers. They are not those of the U300.
+
+**The beep.** The computer beeps once for each bulk read, however many tags are in it. A browser plays sound only after the first click on the page. The D2184B has a beeper of its own, which cannot do that: it beeps for every tag or after every round, again and again. It is off for a new reader, and can be switched on in the reader's window.
+
+**Taking a reader out.** Press **Remove** beside it. Stock, EPCs and old door alarms stay. To use it at another store, remove it and connect it there. A till reads only pieces that are in the stock of its own store, and says so when it leaves tags out.
 
 An unplugged reader is tried again until it answers.
 
-The connection follows the maker's protocol document, version 3.1. It was tested against a program that answers the way that document says, not yet against a real reader.
+The connection follows the maker's protocol document, version 3.1. The shop's own D2184B, firmware 6.9, reads tags with it over a network cable at one antenna. Its alarm ports switch and its beeper can be set. Several antennas at once and a real siren were not tried on it yet, only against a program that answers the way that document says.
 
 ### Other fixed readers
 
-Add the reader in Stock, RFID, Readers, and choose "Another reader that sends by itself". Its key is shown once. The reader, or a small program beside it, sends what it reads:
+In Admin, Antennas, press **Connect another device** and choose "Chainway U300" or "Another reader". Give each antenna its place. Its key is shown once. The reader, or a small program beside it, sends what it reads:
 
 ```
 POST /api/rfid/reads
 X-Reader-Key: <the key>
 Content-Type: application/json
 
-{ "reads": [ { "epc": "E28011700000020A1B2C3D4E", "rssi": -52 } ] }
+{ "reads": [ { "epc": "E28011700000020A1B2C3D4E", "antenna": 1, "rssi": -52 } ] }
 ```
+
+`antenna` is the number of the antenna. Without it, the read counts for the first one. When the answer has `"alarm": true`, something unpaid is at the gate, and the sender switches on the siren. On the U300 that is No. 19 (O2) for the yellow light of the alarm lamp, or No. 20 (O4) for its buzzer.
 
 Readers that only offer an Android SDK, such as Chainway's fixed readers, need a small Android app that forwards their reads to this address. That app is not part of this project.
 
@@ -367,7 +384,7 @@ Readers that only offer an Android SDK, such as Chainway's fixed readers, need a
 
 This needs Node.
 
-**A pretend D2184B:** it answers like the reader does, with the EPCs you give it in front of its first antenna. Add a reader in the office with the address `127.0.0.1:4001`. Type an EPC and Enter to lay a tag down or take it away again.
+**A pretend D2184B:** it answers like the reader does, with the EPCs you give it in front of its first antenna. Connect a D2184B in the office with the address `127.0.0.1:4001`. Type an EPC and Enter to lay a tag down or take it away again. Type `4:` before the EPC for antenna 4.
 
 ```powershell
 node tools/d2184-sim.mjs 534D41000000310000000001

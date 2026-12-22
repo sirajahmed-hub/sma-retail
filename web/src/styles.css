@@ -257,6 +257,8 @@ kbd { display: inline-block; min-width: 25px; padding: 2px 7px; border: 1px soli
 table.list { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .94rem; }
 .list th { text-align: left; font-size: .84rem; font-weight: 600; color: var(--ink-2); padding: 11px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--surface); position: sticky; top: 0; z-index: 1; }
 .list td { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+.list th.tint { color: var(--accent-ink); }
+.list td.tint { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .list th:first-child, .list td:first-child { padding-left: 20px; }
 .list th:last-child, .list td:last-child { padding-right: 20px; }
 .list tbody tr:last-child td { border-bottom: 0; }
@@ -408,6 +410,7 @@ a.tile:hover { border-color: var(--axis); }
 .entry .ok { min-height: 50px; }
 .tip-line { display: flex; align-items: center; gap: 11px; padding: 8px 14px; color: var(--blue-ink); background: var(--blue-wash); font-weight: 600; }
 .tip-line svg { flex: none; }
+.tip-line.warn { color: var(--amber-ink); background: var(--amber-wash); }
 
 .till { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
 .till-top { display: flex; align-items: center; gap: 9px; padding: 9px 14px; color: var(--frame-ink); background: var(--frame); border-bottom: 1px solid var(--frame-line); z-index: 3; }
@@ -596,6 +599,19 @@ button.pill:hover { background: var(--frame-on); }
 .look-for .search { flex: 1 1 220px; min-width: 200px; max-width: 520px; }
 .levels button { display: inline-flex; align-items: center; gap: 7px; }
 .levels .tag { padding: 0 8px; }
+.sockets { display: grid; grid-template-columns: 190px minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
+.sockets .ports { display: flex; flex-wrap: wrap; gap: 8px; }
+.sockets .ports button { display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px; font: inherit; color: var(--ink-2); background: transparent; border: 1px dashed var(--line-2, var(--ink-3)); border-radius: 9px; cursor: pointer; }
+.sockets .ports button.used { color: var(--ink); background: var(--surface-2); border-style: solid; }
+.sockets .ports button.off { color: var(--red-ink); border-color: currentColor; }
+.sockets .ports button:hover:not(:disabled) { border-color: var(--accent); }
+.sockets .ports button:disabled { cursor: default; }
+@media (max-width: 560px) { .sockets { grid-template-columns: minmax(0, 1fr); } }
+.antennas { display: grid; gap: 8px; }
+.antenna { display: grid; grid-template-columns: 22px minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; align-items: center; }
+.antenna > .small { grid-column: 2 / -1; }
+.antennas ~ p { margin: 10px 0 0; }
+@media (max-width: 560px) { .antenna { grid-template-columns: 22px minmax(0, 1fr); } .antenna > select + select { grid-column: 2; } }
 .look-for .seg { overflow-x: auto; scrollbar-width: none; }
 .doomed { margin: 0; padding: 0; list-style: none; max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
 .doomed li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; padding: 8px 12px; }

@@ -37,6 +37,7 @@ public static class StockEndpoints
             // Searching for one piece: show its own EPC, and only the store it belongs to.
             var (piece, serial) = string.IsNullOrWhiteSpace(q) ? (null, null) : by == "epc" || (string.IsNullOrEmpty(by) && Common.EpcPart(q).Length >= 8) ? Common.PieceLike(q) : (null, null);
             var onlyPieces = by == "epc" && piece is not null;
+            var firstEpc = by == "epc";
             var items = db.Variants.AsNoTracking().Matching(db, q, by);
             var query = from v in items
                         from s in db.Stores
@@ -44,18 +45,30 @@ public static class StockEndpoints
                         let onHand = db.StockLevels.Where(l => l.VariantId == v.Id && l.StoreId == s.Id).Select(l => l.OnHand).FirstOrDefault()
                         let known = db.StockLevels.Any(l => l.VariantId == v.Id && l.StoreId == s.Id)
                         let expires = db.Batches.Where(b => b.VariantId == v.Id && b.StoreId == s.Id && b.Remaining > 0).Min(b => (DateOnly?)b.Expires)
+                        // The lowest EPC of each status. Asked for both at once, the database reads through all the tags.
+                        let stocked = db.RfidTags.Where(t => t.VariantId == v.Id && t.StoreId == s.Id && t.Status == "in-stock").OrderBy(t => t.Epc).Select(t => t.Epc).FirstOrDefault()
+                        let lost = db.RfidTags.Where(t => t.VariantId == v.Id && t.StoreId == s.Id && t.Status == "missing").OrderBy(t => t.Epc).Select(t => t.Epc).FirstOrDefault()
                         where !onlyPieces || db.RfidTags.Any(t => t.VariantId == v.Id && t.StoreId == s.Id && (EF.Functions.Like(t.Epc, piece) || EF.Functions.Like(t.Serial, serial)))
                         where show == null || show == "" || (show == "in" && onHand > 0) || (show == "out" && onHand <= 0) || (show == "low" && known && (onHand < low || (v.ReorderPoint > 0 && onHand <= v.ReorderPoint))) || (show == "high" && high > 0 && onHand > high) || (show == "negative" && onHand < 0) || (show == "expiring" && expires <= soon)
-                        orderby v.Product!.Name, v.Sku, s.Name
                         select new
                         {
+                            v.Barcode, Supplier = db.Suppliers.Where(x => x.Id == v.Product!.SupplierId).Select(x => x.Name).FirstOrDefault(),
                             v.Id, v.ProductId, Photo = db.Photos.Where(p => p.OwnerId == v.ProductId).Select(p => (DateTime?)p.ChangedAt).FirstOrDefault(), StoreId = s.Id, Store = s.Name, v.Product!.Name, v.Label, v.Sku, v.Product!.Unit, v.Price, OnHand = onHand, Known = known, v.ReorderPoint, v.ReorderQty, Expires = expires, v.Product!.TrackRfid, v.Product!.SoldByWeight, v.Product!.Serialized, v.Bin,
                             Epcs = db.RfidTags.Count(t => t.VariantId == v.Id && t.StoreId == s.Id && (t.Status == "in-stock" || t.Status == "missing")),
-                            Epc = piece == null ? null : db.RfidTags.Where(t => t.VariantId == v.Id && t.StoreId == s.Id && (EF.Functions.Like(t.Epc, piece) || EF.Functions.Like(t.Serial, serial))).OrderBy(t => t.Epc).Select(t => t.Serial == "" ? t.Epc : t.Epc + " · " + t.Serial).FirstOrDefault(),
+                            Epc = piece == null && !firstEpc ? null : piece == null ? (stocked == null || (lost != null && string.Compare(lost, stocked) < 0) ? lost : stocked) : db.RfidTags.Where(t => t.VariantId == v.Id && t.StoreId == s.Id && (EF.Functions.Like(t.Epc, piece) || EF.Functions.Like(t.Serial, serial))).OrderBy(t => t.Epc).Select(t => t.Serial == "" ? t.Epc : t.Epc + " · " + t.Serial).FirstOrDefault(),
                             Category = db.Categories.Where(c => c.Id == v.Product!.CategoryId).Select(c => c.Name).FirstOrDefault(),
                         };
+            // What is searched in also puts the list in order.
+            var epcs = db.RfidTags.Where(t => t.Status == "in-stock" || t.Status == "missing").GroupBy(t => new { t.VariantId, t.StoreId }).Select(g => new { g.Key.VariantId, g.Key.StoreId, Epc = g.Min(t => t.Epc) });
+            var sorted = by == "epc" && piece is null
+                ? from r in query join e in epcs on new { VariantId = r.Id, r.StoreId } equals new { e.VariantId, e.StoreId } into found from e in found.DefaultIfEmpty() orderby e.Epc == null, e.Epc, r.Name, r.Sku, r.Store select r
+                : (by switch
+            {
+                "sku" or "code" => query.OrderBy(r => r.Sku), "barcode" => query.InOrder(r => r.Barcode), "dept" => query.InOrder(r => r.Category), "supplier" => query.InOrder(r => r.Supplier),
+                _ => query.OrderBy(r => r.Name),
+            }).ThenBy(r => r.Name).ThenBy(r => r.Sku).ThenBy(r => r.Store);
             // Limits, so the page marks each line by the same rule as the notices.
-            return new { Total = await query.CountAsync(), Rows = await query.Page(page, size, 100).ToListAsync(), Limits = limits };
+            return new { Total = await query.CountAsync(), Rows = await sorted.Page(page, size, 100).ToListAsync(), Limits = limits };
         }).Needs(Perm.Stock, Perm.Purchasing, Perm.Reports);
 
         // The figures above the list. Counted the same way as the list, so each one opens exactly that many lines.

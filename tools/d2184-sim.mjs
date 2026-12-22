@@ -1,12 +1,14 @@
 // A pretend D2184B RFID reader, for trying the system without one. It answers on this computer only, at 127.0.0.1:4001.
 //   node tools/d2184-sim.mjs [--port 4001] EPC EPC ...
-// Type an EPC and Enter to lay that tag in front of it, or to take it away again.
+// Type an EPC and Enter to lay that tag in front of antenna 1, or to take it away again. "4:EPC" is antenna 4. Antennas 1 to 4 are connected, or only some with "--antennas 1,4".
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2), at = args.indexOf('--port')
 const port = at < 0 ? 4001 : Number(args.splice(at, 2)[1])
-const clean = (s) => { const t = s.trim().toUpperCase(); return /^([0-9A-F]{4})+$/.test(t) ? t : null }
+const on = args.indexOf('--antennas'), plugged = on < 0 ? [1, 2, 3, 4] : args.splice(on, 2)[1].split(',').map(Number)
+/** "1:EPC", the antenna and the tag before it. */
+const clean = (s) => { const [, a = '1', t] = /^(?:([1-4]):)?((?:[0-9A-F]{4})+)$/.exec(s.trim().toUpperCase()) ?? []; return t ? `${a}:${t}` : null }
 const tags = new Set(args.map(clean).filter(Boolean))
 
 /** A0, length, address, command, data, checksum. */
@@ -22,12 +24,15 @@ createServer((line) => {
       came = came.subarray(length + 2)
       if (command === 0x72) line.write(message(command, 6, 9)) // firmware
       else if (command === 0x66) line.write(message(command, 0x10)) // power
+      else if (command === 0x7a) line.write(message(command, 0x10)) // beep
       else if (command === 0x61) { console.log(came0[5] ? `Siren on output ${value}: ON` : `Siren on output ${value}: off`); line.write(message(command, 0x10)) }
+      else if (command === 0x79) line.write(message(command, 1, 7, 57)) // 902 to 927 MHz
+      else if (command === 0x7e) line.write(message(command, plugged.includes(antenna + 1) ? 22 : 1)) // how well an antenna fits, in dB
       else if (command === 0x74) { antenna = value; line.write(message(command, antenna > 3 ? 0x47 : 0x10)) }
       else if (command === 0x89) {
-        if (antenna > 0) { line.write(message(command, 0x22)); continue } // only the first antenna is connected
-        for (const t of tags) line.write(message(command, antenna, 0x30, 0x00, ...Buffer.from(t, 'hex'), 79))
-        line.write(message(command, antenna, 0, 40, 0, 0, 0, tags.size))
+        const here = [...tags].filter((t) => t.startsWith(`${antenna + 1}:`))
+        for (const t of here) line.write(message(command, antenna, 0x30, 0x00, ...Buffer.from(t.slice(2), 'hex'), 79))
+        line.write(message(command, antenna, 0, 40, 0, 0, 0, here.length))
       }
     }
   })

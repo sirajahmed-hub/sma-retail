@@ -26,9 +26,9 @@ public static class NoticeEndpoints
             var stores = await db.Stores.AsNoTracking().ToDictionaryAsync(s => s.Id);
             if (me.Can(Perm.Rfid) || me.Can(Perm.Stock))
                 rows.AddRange((await (from a in db.RfidAlerts.AsNoTracking() where a.ClearedAt == null && (store == null || a.StoreId == store) orderby a.At descending
-                                      select new { a.Id, a.StoreId, a.At, a.Epc, Reader = db.RfidReaders.Where(r => r.Id == a.ReaderId).Select(r => r.Name).FirstOrDefault(),
+                                      select new { a.Id, a.StoreId, a.At, a.Epc, a.Antenna, Reader = db.RfidReaders.Where(r => r.Id == a.ReaderId).Select(r => r.Name).FirstOrDefault(),
                                           Item = db.Variants.Where(v => v.Id == a.VariantId).Select(v => new { v.Product!.Name, v.Label, v.Sku }).FirstOrDefault() }).Take(100).ToListAsync())
-                    .Select(a => new Notice("door:" + a.Id, "door", a.StoreId, stores[a.StoreId].Name, Full(a.Item?.Name ?? "Unknown item", a.Item?.Label ?? ""), a.Item?.Sku ?? "", $"Not paid, seen at {a.Reader ?? "the door"}", a.At)));
+                    .Select(a => new Notice("door:" + a.Id, "door", a.StoreId, stores[a.StoreId].Name, Full(a.Item?.Name ?? "Unknown item", a.Item?.Label ?? ""), a.Item?.Sku ?? "", $"Not paid, seen at {a.Reader ?? "the door"}{(a.Antenna > 0 ? $", antenna {a.Antenna}" : "")}", a.At)));
             if (me.Can(Perm.Stock) || me.Can(Perm.Purchasing) || me.Can(Perm.Reports))
             {
                 var limits = await settings.Limits();

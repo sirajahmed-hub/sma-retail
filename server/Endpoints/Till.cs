@@ -269,9 +269,11 @@ public static class TillEndpoints
         // What lies on this till's own readers now. The live reads tell each tag once, so they stay silent about what was there before, such as the items of a return.
         till.MapGet("/reads/now", async (Db db, Current me, RfidFeed feed, TimeProvider clock) =>
         {
-            var mine = await db.RfidReaders.AsNoTracking().Where(r => r.TillId == me.Till!.Id && r.Purpose == "till" && r.Active).Select(r => r.Id).ToListAsync();
+            var all = await Spot.Of(db, db.RfidReaders.Where(r => r.StoreId == me.Till!.StoreId && r.Active));
+            var mine = all.Where(x => x.Spot.Purpose == "till" && x.Spot.TillId == me.Till!.Id).ToList();
+            var shared = all.GroupBy(x => x.Reader.Id).Where(g => RfidFeed.Shared(g.Select(x => x.Spot))).Select(g => g.Key).ToHashSet();
             var since = clock.GetUtcNow().UtcDateTime.AddSeconds(-10); // a weak tag answers only now and then
-            return new { Readers = mine.Count, Epcs = mine.SelectMany(id => feed.Heard(id, since)).Distinct() };
+            return new { Readers = mine.Count, Epcs = feed.On(me.Till!.Id, mine.Select(x => (x.Reader.Id, x.Spot.Key, shared.Contains(x.Reader.Id))).Distinct(), since) };
         }).TillStaff();
 
         // Live tag reads for this till, pushed as they happen.
@@ -292,17 +294,22 @@ public static class TillEndpoints
         }).TillStaff();
     }
 
-    /// <summary>How many readers this till has, what is wrong when none of them works, and, when it has none, which tills of the store do. Then a till can say why it reads nothing.</summary>
+    /// <summary>How many antennas this till has, on whatever readers, what is wrong when none of them works, and, when it has none, which tills of the store do. Then a till can say why it reads nothing.</summary>
     private static async Task<object> ReaderOf(Db db, ReaderLinks links, Till till)
     {
-        var all = await db.RfidReaders.AsNoTracking().Where(r => r.StoreId == till.StoreId && r.Purpose == "till" && r.Active)
-            .Select(r => new { r.Id, r.TillId, Till = db.Tills.Where(t => t.Id == r.TillId).Select(t => t.Name).FirstOrDefault() }).ToListAsync();
-        var states = all.Where(r => r.TillId == till.Id).Select(r => links.State(r.Id)).ToList();
+        var all = (await Spot.Of(db, db.RfidReaders.Where(r => r.StoreId == till.StoreId && r.Active))).Where(x => x.Spot.Purpose == "till").ToList();
+        var trouble = all.Where(x => x.Spot.TillId == till.Id).Select(x => links.State(x.Reader.Id) switch
+        {
+            { Kind: "problem", Text: var text } => text,
+            { Missing: { } off } when off.Contains(x.Spot.Antenna) => $"No antenna is connected to port {x.Spot.Antenna} of {x.Reader.Name}.",
+            _ => null,
+        }).ToList();
+        var others = trouble.Count > 0 ? [] : all.Select(x => x.Spot.TillId).Distinct().ToList();
         return new
         {
-            Here = states.Count,
-            Problem = states.Count > 0 && states.All(s => s?.Kind == "problem") ? states[0]!.Text : null,
-            At = states.Count > 0 ? [] : all.Select(r => r.Till).OfType<string>().Distinct().Order().ToArray(),
+            Here = trouble.Count,
+            Problem = trouble.Count > 0 && trouble.All(t => t is not null) ? trouble[0] : null,
+            At = await db.Tills.AsNoTracking().Where(t => others.Contains(t.Id)).OrderBy(t => t.Name).Select(t => t.Name).ToArrayAsync(),
         };
     }
 

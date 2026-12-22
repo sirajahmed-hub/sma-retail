@@ -206,7 +206,7 @@ public class SecurityTests(Shop shop)
         (await lead.Http.Post("/admin/roles", new { name = "Mine", permissions = new[] { "staff", "money" }, requireTwoFactor = false })).Is(403, "auth.denied");
         Assert.Equal(403, (int)(await lead.Http.Post("/admin/users", new { userName = "boss2", fullName = "B", roleId = shop.Roles["Admin"], active = true })).Status);
         (await lead.Http.Put($"/admin/roles/{roleId}", new { name = "Mine", permissions = new[] { "staff" }, requireTwoFactor = false })).Is(400, "staff.self");
-        var boss = (await owner.Get("/admin/users")).Ok().Body!.AsArray().First(u => (string)u!["userName"]! == "theowner")!;
+        var boss = (await owner.Get("/admin/users?q=theowner")).Ok()["rows"].AsArray().First(u => (string)u!["userName"]! == "theowner")!;
         (await lead.Http.Post($"/admin/users/{(Guid)boss["id"]!}/password")).Is(403, "auth.denied"); // taking over a stronger account
         (await lead.Http.Post($"/admin/users/{(Guid)boss["id"]!}/2fa-reset")).Is(403, "auth.denied");
     }
@@ -292,10 +292,10 @@ public class SecurityTests(Shop shop)
         (await shop.NewBrowser().Put("/auth/profile", new { fullName = "Nobody", phone = "" })).Is(401, "auth.required");
         // Someone who manages staff sees the phone, and saving without one leaves it alone.
         var owner = await shop.OwnerNow();
-        string Phone(Answer list) => (string)list.Body!.AsArray().First(u => (Guid)u!["id"]! == a.Id)!["phone"]!;
-        Assert.Equal("0300 1234567", Phone((await owner.Get("/admin/users")).Ok()));
+        string Phone(Answer list) => (string)list["rows"].AsArray().First(u => (Guid)u!["id"]! == a.Id)!["phone"]!;
+        Assert.Equal("0300 1234567", Phone((await owner.Get("/admin/users?q=" + a.UserName)).Ok()));
         (await owner.Put($"/admin/users/{a.Id}", new { userName = a.UserName, fullName = name, staffCode = a.UserName["person".Length..], roleId = shop.Roles["Stock keeper"], storeId = shop.Lahore, active = true })).Ok();
-        Assert.Equal("0300 1234567", Phone((await owner.Get("/admin/users")).Ok()));
+        Assert.Equal("0300 1234567", Phone((await owner.Get("/admin/users?q=" + a.UserName)).Ok()));
     }
 
     private static (string, string)[] As(Guid till) => [("X-SMA-Till", till.ToString())];

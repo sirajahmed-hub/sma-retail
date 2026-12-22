@@ -8,7 +8,34 @@ using SmaRetail.Security;
 namespace SmaRetail.Services;
 
 public record TagRead(long Seq, string Epc, DateTime At, int? Rssi, Guid ReaderId, Guid? VariantId, string? Product, string Status, string? Where = null);
-public record ReadIn(string Epc, int? Rssi);
+/// <param name="Antenna">The number of the antenna that saw it, from a reader whose antennas have places of their own.</param>
+public record ReadIn(string Epc, int? Rssi, int? Antenna = null);
+
+/// <summary>One place where tags are read: an antenna with a job of its own, or a whole reader.</summary>
+/// <param name="Key">What the live reads are kept under: the antenna's id, or the reader's when all its antennas do the same.</param>
+/// <param name="Antenna">Its number, or 0 for a whole reader that sends by itself.</param>
+public sealed record Spot(Guid Key, int Antenna, string Purpose, Guid? TillId, int Power)
+{
+    public static List<Spot> Of(RfidReader r, IEnumerable<RfidAntenna> antennas)
+    {
+        var own = antennas.Where(a => a.ReaderId == r.Id).OrderBy(a => a.Number).Select(a => new Spot(a.Id, a.Number, a.Purpose, a.TillId, a.Power)).ToList();
+        if (own.Count > 0) return own;
+        if (r.Address == "") return [new(r.Id, 0, r.Purpose, r.TillId, 0)];
+        return [.. r.Antennas.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(n => new Spot(r.Id, int.Parse(n), r.Purpose, r.TillId, r.Power))];
+    }
+
+    /// <summary>Every place of these readers.</summary>
+    public static async Task<List<(RfidReader Reader, Spot Spot)>> Of(Db db, IQueryable<RfidReader> readers)
+    {
+        var rows = await readers.AsNoTracking().OrderBy(r => r.Name).ToListAsync();
+        var ids = rows.Select(r => r.Id).ToList();
+        var antennas = await db.RfidAntennas.AsNoTracking().Where(a => ids.Contains(a.ReaderId)).ToListAsync();
+        return [.. rows.SelectMany(r => Of(r, antennas).Select(s => (r, s)))];
+    }
+
+    /// <summary>"Front counter, antenna 2", or only the name when the whole reader has one job.</summary>
+    public string Name(RfidReader r) => Key == r.Id ? r.Name : $"{r.Name}, antenna {Antenna}";
+}
 /// <param name="Note">Something to look at, though the tag was taken.</param>
 public record ReceiptLine(Guid Id, Guid SaleId, Guid VariantId, long Qty, long Returned, string Epcs);
 public record ClaimResult(string Epc, bool Ok, Guid? VariantId, string? Reason, string? Note = null);
@@ -39,6 +66,39 @@ public sealed class RfidFeed(TimeProvider clock)
     public List<ReadIn> Fresh(Guid reader, IEnumerable<ReadIn> reads) =>
         [.. reads.Select(r => new ReadIn(Epc.Clean(r.Epc) ?? "", r.Rssi)).Where(r => r.Epc != "").DistinctBy(r => r.Epc).Where(r => IsNew(reader, r.Epc))];
 
+    /// <summary>How much stronger another counter must hear a tag before it moves there, in dB. The strength of a tag that lies still goes up and down by a few.</summary>
+    private const int Clearly = 6;
+    private readonly ConcurrentDictionary<(Guid Reader, string Epc), (Guid Key, DateTime At)> _counter = new();
+
+    /// <summary>
+    /// Two counters stand close, and the antennas of both hear the same tag. It belongs to the one that hears it best, and stays there until another hears it clearly better.
+    /// Only for the counters of one reader: the strengths of two machines cannot be compared.
+    /// </summary>
+    public List<(Spot Spot, List<ReadIn> Reads)> Nearest(Guid reader, IEnumerable<(Spot Spot, ReadIn Read)> round)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        var kept = new List<(Spot Spot, ReadIn Read)>();
+        foreach (var tag in round.Select(x => (x.Spot, Read: x.Read with { Epc = Epc.Clean(x.Read.Epc) ?? "" })).Where(x => x.Read.Epc != "").GroupBy(x => x.Read.Epc))
+        {
+            var heard = tag.GroupBy(x => x.Spot.TillId).Select(g => g.MaxBy(x => x.Read.Rssi ?? int.MinValue)).OrderByDescending(x => x.Read.Rssi ?? int.MinValue).ToList();
+            var best = heard[0];
+            if (_counter.TryGetValue((reader, tag.Key), out var last) && now - last.At <= Quiet && last.Key != best.Spot.TillId)
+            {
+                var there = heard.FindIndex(x => x.Spot.TillId == last.Key);
+                if (there < 0) continue; // its own counter only missed it this time
+                if ((best.Read.Rssi ?? 0) - (heard[there].Read.Rssi ?? 0) < Clearly) best = heard[there];
+            }
+            _counter[(reader, tag.Key)] = (best.Spot.TillId!.Value, now);
+            kept.Add(best);
+        }
+        if (_counter.Count > 20_000)
+            foreach (var old in _counter.Where(c => now - c.Value.At > Keep).Select(c => c.Key).ToList()) _counter.TryRemove(old, out _);
+        return [.. kept.GroupBy(x => x.Spot).Select(g => (g.Key, g.Select(x => x.Read).ToList()))];
+    }
+
+    /// <summary>True when the antennas of one reader fill the carts of more than one till.</summary>
+    public static bool Shared(IEnumerable<Spot> spots) => spots.Where(s => s.Purpose == "till").Select(s => s.TillId).Distinct().Skip(1).Any();
+
     public void Publish(TagRead read, Guid? tillId)
     {
         read = read with { Seq = Interlocked.Increment(ref _seq) };
@@ -62,7 +122,18 @@ public sealed class RfidFeed(TimeProvider clock)
     }
 
     /// <summary>Every tag that answered this reader since then, whether it lay there before or not. So a scan finds the same tags however often it is started.</summary>
-    public List<string> Heard(Guid reader, DateTime since) => [.. _heard.Where(h => h.Key.Reader == reader && h.Value >= since).Select(h => h.Key.Epc)];
+    public List<string> Heard(IReadOnlyCollection<Guid> places, DateTime since) => [.. _heard.Where(h => places.Contains(h.Key.Reader) && h.Value >= since).Select(h => h.Key.Epc).Distinct()];
+
+    /// <summary>
+    /// What lies on a till now. Where counters share a reader, a tag is on none of them until the first round is over and says who hears it best.
+    /// Otherwise the neighbour's item would be on both for a moment.
+    /// </summary>
+    public List<string> On(Guid till, IEnumerable<(Guid Reader, Guid Key, bool Shared)> places, DateTime since)
+    {
+        var mine = places.ToDictionary(p => p.Key, p => (p.Reader, p.Shared));
+        return [.. _heard.Where(h => h.Value >= since && mine.TryGetValue(h.Key.Reader, out var at)
+            && (!at.Shared || _counter.TryGetValue((at.Reader, h.Key.Epc), out var whose) && whose.Key == till && whose.At >= since)).Select(h => h.Key.Epc).Distinct()];
+    }
 
     /// <summary>
     /// Tags that lay before this reader and have not for a while, each told once. Left out are those another reader has seen since: that one knows better where they are.
@@ -127,14 +198,25 @@ public sealed class RfidService(Db db, RfidFeed feed, TimeProvider clock)
     public async Task<object> Ingest(RfidReader reader, ReadIn[] reads)
     {
         if (reads is not { Length: > 0 and <= 500 }) throw new Refuse("reads.size", "Send between 1 and 500 reads.");
-        foreach (var r in reads) feed.Hear(reader.Id, r.Epc);
-        var fresh = feed.Fresh(reader.Id, reads);
-        var alarm = await Record(reader, fresh);
-        return new { Accepted = fresh.Count, Ignored = reads.Length - fresh.Count, Alarm = alarm };
+        var spots = Spot.Of(reader, await db.RfidAntennas.AsNoTracking().Where(a => a.ReaderId == reader.Id).ToListAsync());
+        // Without a number it is the first antenna. One that has no job here is left out.
+        var placed = reads.Select(r => (Spot: spots[0].Key == reader.Id || r.Antenna is null ? spots[0] : spots.Find(s => s.Antenna == r.Antenna), Read: r)).Where(x => x.Spot is not null).Select(x => (Spot: x.Spot!, x.Read)).ToList();
+        foreach (var (spot, r) in placed) feed.Hear(spot.Key, r.Epc);
+        var shared = RfidFeed.Shared(spots);
+        var groups = placed.Where(x => !shared || x.Spot.Purpose != "till").GroupBy(x => x.Spot).Select(g => (Spot: g.Key, Reads: g.Select(x => x.Read).ToList())).ToList();
+        if (shared) groups.AddRange(feed.Nearest(reader.Id, placed.Where(x => x.Spot.Purpose == "till")));
+        var (accepted, alarm) = (0, false);
+        foreach (var (spot, mine) in groups)
+        {
+            var fresh = feed.Fresh(spot.Key, mine);
+            alarm |= await Record(reader, spot, fresh);
+            accepted += fresh.Count;
+        }
+        return new { Accepted = accepted, Ignored = reads.Length - accepted, Alarm = alarm };
     }
 
-    /// <summary>Writes down tags that were not in front of this reader a moment ago, and tells who is waiting for them. True when one sets off the door.</summary>
-    public async Task<bool> Record(RfidReader reader, List<ReadIn> fresh)
+    /// <summary>Writes down tags that were not in front of this antenna a moment ago, and tells who is waiting for them. True when one sets off the door.</summary>
+    public async Task<bool> Record(RfidReader reader, Spot spot, List<ReadIn> fresh)
     {
         reader.LastSeenAt = Now;
         var epcs = fresh.Select(r => r.Epc).ToList();
@@ -143,27 +225,28 @@ public sealed class RfidService(Db db, RfidFeed feed, TimeProvider clock)
         var names = await db.Variants.Include(v => v.Product).Where(v => vids.Contains(v.Id)).ToDictionaryAsync(v => v.Id, SalesService.Describe);
         var unpaid = new List<TagRead>();
         var published = new List<TagRead>();
-        foreach (var (epc, rssi) in fresh)
+        foreach (var (epc, rssi, _) in fresh)
         {
             var tag = tags.GetValueOrDefault(epc);
             if (tag is not null) { tag.LastSeenAt = Now; tag.LastReaderId = reader.Id; }
-            if (reader.Purpose == "door" && tag is { Status: "sold", Guessed: true }) tag.Guessed = false; // it was this one after all
-            if (tag is { Status: "in-stock" or "missing" }) switch (reader.Purpose)
+            if (spot.Purpose == "door" && tag is { Status: "sold", Guessed: true }) tag.Guessed = false; // it was this one after all
+            if (tag is { Status: "in-stock" or "missing" }) switch (spot.Purpose)
             {
                 case "shelf" when tag.ClaimedBy is null || tag.ClaimExpires < Now: tag.PickedAt = null; break;
                 case "trolley": tag.PickedAt ??= Now; break;
+                // Flag 1 or 0: nobody paid for it. Flag 2 goes out in silence.
                 case "door" when !await JustPaid(tag):
                     // Someone standing in the doorway is one alarm, not twenty.
                     var lately = Now.AddMinutes(-2);
                     if (!await db.RfidAlerts.AnyAsync(a => a.Epc == epc && a.ReaderId == reader.Id && a.ClearedAt == null && a.At >= lately))
-                        db.RfidAlerts.Add(new RfidAlert { StoreId = reader.StoreId, ReaderId = reader.Id, Epc = epc, VariantId = tag.VariantId, At = Now });
-                    unpaid.Add(new TagRead(0, epc, Now, rssi, reader.Id, tag.VariantId, names.GetValueOrDefault(tag.VariantId), "door-alarm", reader.Name));
+                        db.RfidAlerts.Add(new RfidAlert { StoreId = reader.StoreId, ReaderId = reader.Id, Antenna = spot.Key == reader.Id ? 0 : spot.Antenna, Epc = epc, VariantId = tag.VariantId, At = Now });
+                    unpaid.Add(new TagRead(0, epc, Now, rssi, spot.Key, tag.VariantId, names.GetValueOrDefault(tag.VariantId), "door-alarm", spot.Name(reader)));
                     break;
             }
-            published.Add(new TagRead(0, epc, Now, rssi, reader.Id, tag?.VariantId, tag is null ? null : names.GetValueOrDefault(tag.VariantId), tag is { Guessed: true } && reader.Purpose != "door" ? "in-stock" : tag?.Status ?? "unknown"));
+            published.Add(new TagRead(0, epc, Now, rssi, spot.Key, tag?.VariantId, tag is null ? null : names.GetValueOrDefault(tag.VariantId), tag is { Guessed: true } && spot.Purpose != "door" ? "in-stock" : tag?.Status ?? "unknown"));
         }
         await db.SaveChangesAsync();
-        foreach (var r in published) feed.Publish(r, reader.Purpose == "till" ? reader.TillId : null);
+        foreach (var r in published) feed.Publish(r, spot.Purpose == "till" ? spot.TillId : null);
         if (unpaid.Count > 0)
         {
             var tills = await db.Tills.Where(t => t.StoreId == reader.StoreId && !t.Retired).Select(t => t.Id).ToListAsync();
@@ -219,7 +302,8 @@ public sealed class RfidService(Db db, RfidFeed feed, TimeProvider clock)
     public async Task<List<ClaimResult>> Claim(string[] raw, Till till)
     {
         var results = new List<ClaimResult>();
-        var today = (await db.Stores.FirstAsync(s => s.Id == till.StoreId)).DateAt(Now);
+        var stores = await db.Stores.ToDictionaryAsync(s => s.Id);
+        var today = stores[till.StoreId].DateAt(Now);
         foreach (var epc in Epc.CleanAll(raw))
         {
             var tag = await db.RfidTags.FindAsync(epc);
@@ -230,7 +314,7 @@ public sealed class RfidService(Db db, RfidFeed feed, TimeProvider clock)
                 { Status: "sold" } => "This item has already been sold.",
                 { Status: "retired" } => "This tag has been retired.",
                 { Status: "in-transit" } => "This item is on its way to another store.",
-                _ when tag.StoreId != till.StoreId => "This item belongs to another store.",
+                _ when tag.StoreId != till.StoreId => $"This item is in the stock of {stores[tag.StoreId].Name}, not of this store.",
                 _ when tag.ClaimedBy is { } other && other != till.Id && tag.ClaimExpires > Now => "This item is in another till's cart.",
                 { Expires: { } date } when date < today => $"This piece expired on {date:d MMM yyyy}. Take it off the shelf.",
                 _ => null,

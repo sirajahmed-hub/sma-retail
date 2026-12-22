@@ -101,9 +101,12 @@ public static class CatalogEndpoints
         }).Needs(viewers);
 
         // What the system itself keeps about each size: what is coming, what came last, and what sold in each month.
-        api.MapGet("/products/{id:guid}/figures", async (Guid id, Db db, Current me, TimeProvider clock) =>
+        // They are of the store that is shown, like the list the item was opened from.
+        api.MapGet("/products/{id:guid}/figures", async (Guid id, Guid? storeId, Db db, Current me, TimeProvider clock) =>
         {
-            var store = me.User!.StoreId;
+            var store = me.StoreFilter(storeId);
+            var own = me.User!.StoreId;
+            var stores = await db.Stores.AsNoTracking().Where(s => s.Active && (own == null || s.Id == own)).OrderBy(s => s.Name).Select(s => new { s.Id, s.Name }).ToListAsync();
             var seesCost = me.Can(Perm.Cost);
             var year = clock.GetUtcNow().Year;
             var vids = await db.Variants.Where(v => v.ProductId == id).OrderBy(v => v.Sku).Select(v => v.Id).ToListAsync();
@@ -112,17 +115,21 @@ public static class CatalogEndpoints
                               where vids.Contains(l.VariantId) && !s.Voided && s.BusinessDate.Year >= year - 1 && (store == null || s.StoreId == store)
                               group l by new { l.VariantId, s.BusinessDate.Year, s.BusinessDate.Month } into g
                               select new { g.Key.VariantId, g.Key.Year, g.Key.Month, Qty = g.Sum(l => l.Qty), Gross = g.Sum(l => l.Total - l.Tax) }).ToListAsync();
+            var epcs = await db.RfidTags.Where(t => vids.Contains(t.VariantId) && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing"))
+                .GroupBy(t => t.VariantId).Select(g => new { g.Key, N = g.Count(), First = g.Min(t => t.Epc) }).ToDictionaryAsync(g => g.Key);
             var rows = new List<object>();
             foreach (var v in vids)
             {
-                var levels = await db.StockLevels.AsNoTracking().Where(l => l.VariantId == v && (store == null || l.StoreId == store)).ToListAsync();
+                var everywhere = await db.StockLevels.AsNoTracking().Where(l => l.VariantId == v && (own == null || l.StoreId == own)).ToListAsync();
+                var levels = everywhere.Where(l => store == null || l.StoreId == store).ToList();
                 var orders = db.PurchaseOrders.AsNoTracking().Where(o => (store == null || o.StoreId == store) && (o.Status == "ordered" || o.Status == "part-received") && o.Lines.Any(l => l.VariantId == v && l.Received < l.Qty));
                 var last = await db.StockMoves.AsNoTracking().Where(m => m.VariantId == v && m.Kind == "received" && (store == null || m.StoreId == store)).OrderByDescending(m => m.At).Select(m => new { m.At, m.Qty, m.UnitCost, m.RefId }).FirstOrDefaultAsync();
                 var onHand = levels.Sum(l => l.OnHand);
                 var mine = sold.Where(s => s.VariantId == v).ToList();
                 rows.Add(new
                 {
-                    Id = v, OnHand = onHand,
+                    Id = v, OnHand = onHand, Epcs = epcs.GetValueOrDefault(v)?.N ?? 0, Epc = epcs.GetValueOrDefault(v)?.First,
+                    Stores = stores.Select(s => new { s.Id, s.Name, OnHand = everywhere.Where(l => l.StoreId == s.Id).Sum(l => l.OnHand) }),
                     AvgCost = !seesCost ? (long?)null : levels.Sum(l => Math.Max(0, l.OnHand)) is > 0 and var n ? Domain.Pricing.DivRound(levels.Aggregate((Int128)0, (sum, l) => sum + (Int128)l.AvgCost * Math.Max(0, l.OnHand)), n) : levels.FirstOrDefault()?.AvgCost,
                     OnOrder = await orders.SelectMany(o => o.Lines).Where(l => l.VariantId == v).SumAsync(l => l.Qty - l.Received), OrderedOn = await orders.MaxAsync(o => (DateTime?)o.CreatedAt),
                     LastShipment = last?.At, LastReceived = last?.Qty, LastSupplier = last?.RefId is { } po ? await (from o in db.PurchaseOrders join s in db.Suppliers on o.SupplierId equals s.Id where o.Id == po select s.Name).FirstOrDefaultAsync() : null,

@@ -4,6 +4,7 @@ import { cleanCode, scaleLabel } from '../lib/codes'
 import { cleanEpc } from '../lib/epc'
 import type { Alarm } from '../lib/alarm'
 import { dateIn } from '../lib/format'
+import { beep, bulkStarts } from '../lib/sound'
 import { cashRounding, price, withoutTax, type PriceResult, type Promo } from '../lib/pricing'
 import { madeEpc, madePart, pieceNos, sameMade, type Made } from './made'
 import { checkOffline, forget, remember, rename, type Staff } from './pin'
@@ -55,7 +56,14 @@ export type Sold = {
   billTo?: string; shipTo?: string; note?: string
   payments: Payment[]; voided?: boolean; shiftId?: string; tillId?: string; change?: number; tendered?: number
 }
-export type FeedItem = { key: number; epc: string; text: string; state: 'added' | 'refused' | 'unknown' | 'seen'; at: number }
+export type FeedItem = { key: number; epc: string; text: string; state: 'added' | 'refused' | 'unknown' | 'seen'; at: number; why?: string }
+/** What the reader read a moment ago and the till did not add, in one sentence for the cashier. Null when there is nothing to tell. */
+export function notAdded(feed: FeedItem[], inCart: Set<string>, now: number): string | null {
+  const left = feed.filter((f) => f.why && !inCart.has(f.epc) && now - f.at < 60_000)
+  if (!left.length) return null
+  const most = left.map((f) => f.why!).reduce((a, b, _, all) => (all.filter((w) => w === b).length > all.filter((w) => w === a).length ? b : a))
+  return `${left.length === 1 ? '1 tag was' : `${left.length} tags were`} not added. ${most}`
+}
 
 /** A till in the list to choose from. Ready means this browser may open it. */
 export type TillChoice = { id: string; name: string; storeId: string; store: string; ready: boolean; shiftOpen: boolean }
@@ -602,8 +610,8 @@ export class Till {
   /** Here only. The office still has it on its list until someone marks it as checked. */
   endAlarm() { this.set({ alarms: [] }) }
 
-  private note(epc: string, text: string, state: FeedItem['state']) {
-    this.set({ feed: [{ key: ++this.feedKey, epc, text, state, at: Date.now() }, ...this.state.feed.filter((f) => f.epc !== epc)].slice(0, 200) })
+  private note(epc: string, text: string, state: FeedItem['state'], why?: string) {
+    this.set({ feed: [{ key: ++this.feedKey, epc, text, state, at: Date.now(), why }, ...this.state.feed.filter((f) => f.epc !== epc)].slice(0, 200) })
   }
 
   /**
@@ -619,6 +627,9 @@ export class Till {
     return true
   }
 
+  /** One beep for a whole basket, not one for every piece in it. */
+  private newBulk = bulkStarts()
+
   private seen(epc: string, product: string | null, status: string) {
     if (this.state.cart.lines.some((l) => l.epcs.includes(epc))) return
     if (!product) { this.note(epc, 'Unknown tag. It is not linked to a product.', 'unknown'); return }
@@ -626,7 +637,7 @@ export class Till {
     if (!this.state.autoTags || !this.state.shift || (status !== 'in-stock' && status !== 'missing') || this.isAside(epc)) { if (status === 'sold') this.note(epc, `${product}: already sold`, 'refused'); return }
     // A basket of tags arrives within a moment. Ask about them together.
     this.pending.push(epc)
-    this.pendingTimer ??= setTimeout(() => { const batch = this.pending; this.pending = []; this.pendingTimer = null; void this.addTags(batch) }, 180)
+    this.pendingTimer ??= setTimeout(() => { const batch = this.pending; this.pending = []; this.pendingTimer = null; void this.addTags(batch).then((r) => { if (r.added && this.newBulk(performance.now())) beep() }) }, 180)
   }
 
   setAutoTags(on: boolean) { this.set({ autoTags: on }) }
@@ -654,7 +665,7 @@ export class Till {
       if (this.state.cart.lines.some((l) => l.epcs.includes(a.epc))) continue
       if (!a.ok || !g || g.taxBp === null) {
         const why = a.reason ?? (g ? `No tax rate is set for ${g.name}.` : 'This product is not on sale.')
-        refused.push(why); this.note(a.epc, g ? `${g.name}: ${why}` : why, a.variantId ? 'refused' : 'unknown')
+        refused.push(why); this.note(a.epc, g ? `${g.name}: ${why}` : why, a.variantId ? 'refused' : 'unknown', why)
         if (a.ok) void this.release([a.epc])
         continue
       }

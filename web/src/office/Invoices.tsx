@@ -38,7 +38,7 @@ type Open = 'statement' | 'receivable' | 'stat' | 'delete' | 'refund' | 'head' |
 export default function Invoices() {
   const { can, store, zone, business, today } = useSession()
   const [params] = useSearchParams()
-  const sheet = useMemo<Sheet<Row>>(() => ({ path: '/invoices', kind: 'invoices', cols: cols(zone), sort: 'date', desc: true, mayFlag: true, name: ['invoice', 'invoices'], extra: { storeId: store || undefined },
+  const sheet = useMemo<Sheet<Row>>(() => ({ path: '/invoices', kind: 'invoices', cols: cols(zone), sort: 'date', desc: true, mayFlag: true, name: ['invoice', 'invoices'], front: { name: ['first', 'last'] }, extra: { storeId: store || undefined },
     by: [['', 'Anything'], ['no', 'Invoice no.'], ['name', 'Name'], ['company', 'Company'], ['account', 'Acct. no.']], show: [['', 'All invoices'], ['open', 'Only with a balance'], ['flagged', 'Only ticked'], ['off', 'Only deleted']] }), [store, zone])
   const [tab, setTab] = useState<Tab>('browse')
   const [open, setOpen] = useState<Open>(null)
@@ -68,7 +68,7 @@ export default function Invoices() {
   const mayDelete = can('void') && !!here && !here.voided
   return (
     <RecordWindow title="INVOICES" sub={tab !== 'browse' && here && `${here.receiptNo}${full ? `, ${full.customer.name}` : ''}`} tabs={[['browse', 'Browse'], ['detail', 'Detail', !here], ['payment', 'Payment', !here]]} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go: s.setAt }} tools={[
-      CloseTool(),
+      CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
       { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Current invoice', () => here && void run(async () => print(await one(here.id)))], ['Ticked invoices', () => void run(flagged)], ['Account statements', () => setOpen('statement')], ['Receivables', () => void run(receivables)], ['Save the list as a file (CSV)', () => void run(csv)]] },
       can('void') && { text: 'Delete', icon: <Trash2 size={19} />, off: !mayDelete, act: () => setOpen('delete'), title: 'Delete this invoice, or the ticked ones' },
       common.flags, common.find, common.sort, common.split,

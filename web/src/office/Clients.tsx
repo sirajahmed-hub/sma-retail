@@ -86,7 +86,7 @@ function Parties({ supplier }: { supplier?: boolean }) {
   const tabs: [Tab, string, boolean?][] = [['browse', 'Browse'], ['detail', 'Detail', !here], ['history', 'History', !here], ['options', 'Options', !here], ...(supplier ? [['items', 'Items', !here] as [Tab, string, boolean]] : [])]
   return (
     <RecordWindow title={supplier ? 'SUPPLIERS' : 'CLIENTS'} sub={tab !== 'browse' && rec.data?.name} tabs={tabs} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go }} tools={[
-      CloseTool(),
+      CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
       { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [
         [`This ${what}`, () => here && void run(async () => { const f = await api<Full>(`${path}/${here.id}`); print(<PartySheet p={f} business={business} supplier={supplier} />) })], [`The ${what} list`, () => void run(list)], ['An envelope', () => here && print(<div className="envelope"><small>{business}</small><address>{postal(here).map((l, i) => <div key={i}>{l}</div>)}</address></div>)],
         ...(supplier ? [] : [['Account statements', () => setOpen('statement')] as [string, () => void]]), ['Save the list as a file (CSV)', () => void run(csv)]] },

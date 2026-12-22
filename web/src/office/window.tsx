@@ -33,14 +33,22 @@ export function Toolbar({ tools }: { tools: (Tool | false | null | undefined)[] 
 export type Flagged = { id: string; flagged: boolean }
 type Show = [key: string, text: string]
 /** What a Browse tab looks like: where its rows come from, its columns, and what can be searched, shown and flagged. */
-export type Sheet<T> = { path: string; kind: 'items' | 'clients' | 'suppliers' | 'invoices'; cols: GridCol<T>[]; sort: string; desc?: boolean; by: Show[]; show: Show[]; extra?: Record<string, string | undefined>; shape?: (d: never) => T[]; mayFlag: boolean; name: [string, string] }
+export type Sheet<T> = { path: string; kind: 'items' | 'clients' | 'suppliers' | 'invoices'; cols: GridCol<T>[]; sort: string; desc?: boolean; by: Show[]; front?: Record<string, string[]>; show: Show[]; extra?: Record<string, string | undefined>; shape?: (d: never) => T[]; mayFlag: boolean; name: [string, string] }
+
+/** The columns that come to the front for one way of finding. They have its name, unless the sheet says otherwise. */
+export const frontOf = (sheet: Pick<Sheet<never>, 'front'> & { cols: { key: string }[] }, by: string) => (!by ? [] : (sheet.front?.[by] ?? [by]).filter((k) => sheet.cols.some((c) => c.key === k)))
+/** The list is in the order of what is searched in. */
+export const orderFor = (sheet: Pick<Sheet<never>, 'front' | 'sort' | 'desc'> & { cols: { key: string; sort?: boolean }[] }, by: string) => {
+  const key = frontOf(sheet, by)[0]
+  return key && sheet.cols.find((c) => c.key === key)?.sort !== false ? { sort: key, desc: false } : { sort: sheet.sort, desc: !!sheet.desc }
+}
 
 const PAGE = 100
 /** @param live The rows keep up with sales by themselves. Only for while the list is what is being looked at. */
 export function useSheet<T extends Flagged, D extends { total: number } = { total: number }>(sheet: Sheet<T>, first: { q?: string; show?: string; by?: string } = {}, live = false) {
   const [find, setFind] = useState({ q: first.q ?? '', by: first.by ?? '' })
   const [show, setShow] = useState(first.show ?? '')
-  const [order, setOrder] = useState({ sort: sheet.sort, desc: !!sheet.desc })
+  const [order, setOrder] = useState(() => orderFor(sheet as never, first.by ?? ''))
   const [at, setAt] = useState(0)
   const [split, setSplit] = useState(false)
   const [tick, setTick] = useState<Record<string, boolean>>({}) // flags pressed just now, shown before the server has answered
@@ -57,7 +65,7 @@ export function useSheet<T extends Flagged, D extends { total: number } = { tota
   const raw = rows.row(mark)
   marked.current = raw?.id
   const row = useCallback((i: number) => { const r = rows.row(i); return r && r.id in tick ? { ...r, flagged: tick[r.id] } : r }, [rows.row, tick])
-  const look = useCallback((p: Partial<typeof find>) => { setFind((f) => ({ ...f, ...p })); setAt(0) }, [])
+  const look = useCallback((p: Partial<typeof find>) => { setFind((f) => ({ ...f, ...p })); if (p.by !== undefined) setOrder(orderFor(sheet as never, p.by)); setAt(0) }, [sheet])
   const flag = useCallback(async (r: T) => {
     const on = !r.flagged
     setTick((t) => ({ ...t, [r.id]: on }))
@@ -85,7 +93,8 @@ export function commonTools<T extends Flagged, D extends { total: number }>(s: S
     help: { text: 'Help', icon: <CircleHelp size={19} />, act: o.onHelp } as Tool,
   }
 }
-export function CloseTool(): Tool { const go = useNavigate(); return { text: 'Close', icon: <X size={19} />, act: () => go('/'), title: 'Back to Home' } }
+/** Closes what is open: one record goes back to its list, and the list goes back to Home. */
+export function CloseTool(toList?: () => void): Tool { const go = useNavigate(); return { text: 'Close', icon: <X size={19} />, act: toList ?? (() => go('/')), title: toList ? 'Back to the list' : 'Back to Home' } }
 
 export const flagCol = <T extends Flagged,>(s: { flag: (r: T) => unknown; mayFlag: boolean }): GridCol<T> => ({
   key: 'flag', head: '✓', w: 38, mid: true, sort: false, cell: (r) => <button type="button" tabIndex={-1} className={'flag' + (r.flagged ? ' on' : '')} disabled={!s.mayFlag} aria-label={r.flagged ? 'Take the tick off' : 'Tick this row'} aria-pressed={r.flagged} onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={() => s.flag(r)}>{r.flagged && <Check size={14} strokeWidth={3.5} aria-hidden />}</button>,
@@ -94,7 +103,7 @@ export const flagCol = <T extends Flagged,>(s: { flag: (r: T) => unknown; mayFla
 /** The Browse tab: "Look For" at the top, the sheet under it, and a second pane when it is split. */
 export function Browse<T extends Flagged, D extends { total: number }>({ s, onOpen, empty, top, foot, off }: { s: SheetState<T, D>; onOpen: () => void; empty: ReactNode; top?: ReactNode; foot?: ReactNode; off?: (r: T) => boolean }) {
   const { rows, sheet } = s
-  const cols = useMemo(() => [flagCol<T>({ flag: s.flag, mayFlag: sheet.mayFlag }), ...sheet.cols].map((c) => ({ ...c, tint: c.key === s.order.sort })), [s.flag, sheet.cols, sheet.mayFlag, s.order.sort])
+  const cols = useMemo(() => { const front = frontOf(sheet as never, s.find.by); return [flagCol<T>({ flag: s.flag, mayFlag: sheet.mayFlag }), ...front.map((k) => sheet.cols.find((c) => c.key === k)!), ...sheet.cols.filter((c) => !front.includes(c.key))].map((c) => ({ ...c, tint: c.key === s.order.sort || front.includes(c.key) })) }, [s.flag, sheet, s.find.by, s.order.sort])
   const pane = (quiet: boolean) => <Grid paged={sheet.name} label={quiet ? `${sheet.name[1]}, second view` : sheet.name[1]} cols={cols} count={rows.total} row={s.row} at={s.at} onAt={s.setAt} onOpen={onOpen} sort={s.order.sort} desc={s.order.desc} onSort={s.sortBy} need={rows.need} fresh={rows.fresh} quiet={quiet} off={off} empty={rows.loading ? 'Looking…' : empty} />
   return (
     <div className="browse">

@@ -22,6 +22,34 @@ public class InventoryTests(Shop shop)
     private async Task<Answer> Check(string code, string more = "") => (await (await shop.OwnerNow()).Get($"/inventory/check?code={Uri.EscapeDataString(code)}{more}")).Ok();
 
     [Fact]
+    public async Task What_is_searched_in_puts_every_list_in_order_with_the_blanks_last()
+    {
+        var owner = await shop.OwnerNow();
+        var made = new[] { await Item(3), await Item(2), await Item(4) };
+        await shop.Query<int?>("UPDATE Variants SET Barcode = NULL WHERE Id = @v", ("@v", made[1].Variant));
+        async Task<List<string>> Column(string path, string by, string field)
+        {
+            var all = new List<string>();
+            for (var page = 0; ; page++)
+            {
+                var a = (await owner.Get($"{path}{(path.Contains('?') ? '&' : '?')}{(path.StartsWith("/inventory") ? $"by={by}&sort={(by == "sku" ? "code" : by)}&skip={page * 100}&take=100" : $"by={by}&page={page}&size=100")}")).Ok();
+                all.AddRange(a["rows"].AsArray().Select(r => (string?)r![field] ?? ""));
+                if (all.Count >= (int)a["total"]!) return all;
+            }
+        }
+        foreach (var (path, dept) in new[] { ("/stock", "category"), ("/rfid/tags", "dept"), ("/inventory", "dept") })
+            foreach (var (by, field) in new[] { ("sku", "sku"), ("barcode", "barcode"), ("name", "name"), ("dept", dept), ("supplier", "supplier"), ("epc", "epc") })
+            {
+                var seen = await Column(path, by, field);
+                Assert.True(seen.Count >= 3, $"{path} by {by}");
+                var filled = seen.TakeWhile(x => x != "").ToList();
+                Assert.All(seen.Skip(filled.Count), x => Assert.Equal("", x)); // blanks last
+                Assert.Equal(filled.Order(StringComparer.InvariantCultureIgnoreCase), filled, StringComparer.InvariantCultureIgnoreCase);
+            }
+        Assert.Contains("", await Column("/inventory", "barcode", "barcode"));
+    }
+
+    [Fact]
     public async Task Any_of_the_three_codes_tells_what_was_sold_and_what_is_left()
     {
         var x = await Item(20);
@@ -57,6 +85,31 @@ public class InventoryTests(Shop shop)
             Assert.Equal((20_000, 3_000), ((long)a["moves"][0]!["added"]!, (long)a["moves"][0]!["sold"]!));
         }
         Assert.Equal(0, (int)(await (await shop.OwnerNow()).Get($"/inventory?q={x.Barcode}&by=sku")).Ok()["total"]!);
+    }
+
+    [Fact]
+    public async Task An_item_shows_the_stock_of_the_same_store_as_the_list()
+    {
+        var owner = await shop.OwnerNow();
+        var v = await shop.Product(stock: 7000, rfid: true);
+        (await owner.Post("/stock/adjust", new { storeId = shop.Islamabad, variantId = v, qty = 3000, reason = "Found" })).Ok();
+        var id = await shop.Query<Guid>("SELECT ProductId FROM Variants WHERE Id = @v", ("@v", v));
+        var sku = await shop.Query<string>("SELECT Sku FROM Variants WHERE Id = @v", ("@v", v));
+        foreach (var (store, left) in new[] { ($"storeId={shop.Lahore}", 7000), ($"storeId={shop.Islamabad}", 3000), ("", 10_000) })
+        {
+            var listed = (await owner.Get($"/inventory?q={sku}&by=code&{store}")).Ok()["rows"]![0]!;
+            var opened = (await owner.Get($"/products/{id}/figures?{store}")).Ok().Body![0]!;
+            Assert.Equal((left, left), ((int)listed["onHand"]!, (int)opened["onHand"]!));
+            Assert.Equal(((int)listed["epcs"]!, (string?)listed["epc"]), ((int)opened["epcs"]!, (string?)opened["epc"]));
+            var stores = opened["stores"]!.AsArray().ToDictionary(s => (Guid)s!["id"]!, s => (int)s!["onHand"]!);
+            Assert.Equal((7000, 3000), (stores[shop.Lahore], stores[shop.Islamabad]));
+        }
+        // Someone of one store sees that store only, whatever is asked for.
+        var keeper = (await shop.Office("Stock keeper", shop.Islamabad)).Http;
+        var own = (await keeper.Get($"/products/{id}/figures")).Ok().Body![0]!;
+        Assert.Equal(3000, (int)own["onHand"]!);
+        Assert.Equal(shop.Islamabad, (Guid)Assert.Single(own["stores"]!.AsArray())!["id"]!);
+        Assert.NotEqual(200, (int)(await keeper.Get($"/products/{id}/figures?storeId={shop.Lahore}")).Status);
     }
 
     [Fact]

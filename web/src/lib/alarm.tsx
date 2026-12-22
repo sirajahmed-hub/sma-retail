@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Siren, VolumeX } from 'lucide-react'
+import { speaker } from './sound'
 import { Btn } from './ui'
 
 /** An item that went past a door reader and is not paid for. */
@@ -8,12 +9,10 @@ export type Alarm = { key: string; item: string; where: string; at: number }
 const SECONDS = 30
 /** An alarm older than this is not sounded any more when a page is opened. It still waits in the list. */
 export const FRESH = 5 * 60_000
-let sound: AudioContext | undefined
 /** Two tones in turn, made by the browser itself. Gives back what stops them. */
 function wail(): () => void {
   try {
-    sound ??= new AudioContext()
-    void sound.resume()
+    const sound = speaker()
     const tone = sound.createOscillator(), loud = sound.createGain(), t = sound.currentTime
     tone.type = 'square'
     loud.gain.value = 0.14

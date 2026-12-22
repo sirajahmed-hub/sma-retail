@@ -9,7 +9,7 @@ import { AddLyingBtn, CartDiscountDialog, CloseShiftDialog, DoneDialog, DrawerDi
 import { AlarmBar } from '../lib/alarm'
 import { CustomerHistory, CustomerOrders, EditCustomer, FindCustomer, ShipToDialog } from './clients'
 import { FindItem, findItems, type Found } from './FindItem'
-import { addressOf, readerTrouble, till, useTill, type Good, type Line, type Sold } from './engine'
+import { addressOf, notAdded, readerTrouble, till, useTill, type Good, type Line, type Sold } from './engine'
 import { ProfileDialog, usesOffice } from './Profile'
 import { Receipt } from './Receipt'
 
@@ -40,6 +40,7 @@ export function Sell() {
   const server = s.online && !s.user?.offline
   const newVersion = useNewVersion()
   const trouble = s.readerLive ? readerTrouble(s.reader, s.till!.name) : null
+  const left = s.shift ? notAdded(s.feed, new Set(s.cart.lines.flatMap((l) => l.epcs)), Date.now()) : null
   const rfid = !s.readerLive ? 'RFID off' : trouble ? (s.reader!.here ? 'Reader off' : 'No reader') : s.autoTags ? 'RFID on' : 'RFID paused'
   const printSale = useCallback((x: Sold, copy = false) => print(<Receipt sale={x} store={store} business={s.catalog!.settings.business} copy={copy} />), [print, store, s.catalog])
 
@@ -243,6 +244,7 @@ export function Sell() {
             : cart.lines.length === 0 && <Empty icon={<ShoppingBasket size={40} strokeWidth={1.4} />} action={s.readerLive && s.feed.length > 0 && !trouble && <AddLyingBtn />}>No items yet.<br />Scan one, or type its name and press Enter.</Empty>}
         </div>
 
+        {left && <div className="tip-line warn" role="status"><Nfc size={18} aria-hidden /><span className="grow">{left}</span><Btn size="small" onClick={() => setDialog('tags')}>Show the tags</Btn></div>}
         {last && (last.message || offerAlong) && <div className="tip-line" role="status"><MessageSquareText size={18} aria-hidden /><span className="grow">{last.message || `${last.name} is usually sold with ${offerAlong!.name}.`}</span>{offerAlong && <Btn size="small" icon={<CirclePlus size={16} />} onClick={() => add(offerAlong)}>Add {offerAlong.name}, {money(offerAlong.price)}</Btn>}</div>}
 
         <div className="tally">

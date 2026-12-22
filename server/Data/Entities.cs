@@ -702,16 +702,40 @@ public class RfidReader : Entity
     public string Antennas { get; set; } = "1";
     /// <summary>How strongly it sends, in dBm. 0 leaves it as the reader is set.</summary>
     public int Power { get; set; }
-    /// <summary>The output of a D2184B at the door, 3 or 4, that switches on a siren or a lamp. 0: none.</summary>
+    /// <summary>The output port of a D2184B at the door that switches on a siren or a lamp: 3 (GPIO3) or 4 (GPIO4). 0: none.</summary>
     public int Siren { get; set; }
+    /// <summary>"U300" for a Chainway U300. Empty: a D2184B when it has an address, otherwise some other make.</summary>
+    public string Model { get; set; } = "";
     public DateTime? LastSeenAt { get; set; }
     public bool Active { get; set; } = true;
+    /// <summary>The beep of a D2184B: 0 quiet, 1 after every round, 2 for every tag. Null leaves it as the reader is set.</summary>
+    public int? Beep { get; set; }
+    /// <summary>Taken out of the list. Kept because old door alarms name it.</summary>
+    public DateTime? RemovedAt { get; set; }
+}
+
+/// <summary>
+/// What one antenna of a reader is for. So one machine can serve several counters, the stock desk and the gate, and a counter can have antennas of several machines.
+/// A reader without any of these uses its own purpose for all its antennas.
+/// </summary>
+public class RfidAntenna : Entity
+{
+    public Guid ReaderId { get; set; }
+    /// <summary>The number printed next to the socket, from 1.</summary>
+    public int Number { get; set; }
+    /// <summary>As the purpose of a reader.</summary>
+    public string Purpose { get; set; } = "till";
+    public Guid? TillId { get; set; }
+    /// <summary>How strongly this antenna sends, in dBm. A counter reads near, a gate far. 0 leaves it as the reader is set.</summary>
+    public int Power { get; set; }
 }
 
 public class RfidAlert : Entity
 {
     public Guid StoreId { get; set; }
     public Guid? ReaderId { get; set; }
+    /// <summary>The antenna that saw it, when the reader's antennas have places of their own. Otherwise 0.</summary>
+    public int Antenna { get; set; }
     public string Epc { get; set; } = "";
     public Guid? VariantId { get; set; }
     public string Kind { get; set; } = "door";

@@ -175,6 +175,7 @@ public class RfidTests(Shop shop)
         (await owner.Post($"/stock/transfers/{id}/receive")).Ok();
         Assert.True(Got(await Claim(islamabad, tags[0])));
         Assert.False(Got(await Claim(lahore, tags[1])));
+        Assert.Contains("in the stock of Islamabad", (string)(await Claim(lahore, tags[1]))["reason"]!);
         Assert.True(Got(await Claim(lahore, tags[2])));
         Assert.Equal((1000, 2000), (await shop.OnHand(v), await shop.OnHand(v, shop.Islamabad)));
     }

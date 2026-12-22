@@ -956,6 +956,9 @@ namespace SmaRetail.Data.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("Antenna")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("At")
                         .HasColumnType("datetime2");
 
@@ -991,6 +994,38 @@ namespace SmaRetail.Data.Migrations
                     b.ToTable("RfidAlerts");
                 });
 
+            modelBuilder.Entity("SmaRetail.Data.RfidAntenna", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Power")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("ReaderId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("TillId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TillId");
+
+                    b.HasIndex("ReaderId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("RfidAntennas");
+                });
+
             modelBuilder.Entity("SmaRetail.Data.RfidReader", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1009,6 +1044,9 @@ namespace SmaRetail.Data.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<int?>("Beep")
+                        .HasColumnType("int");
+
                     b.Property<string>("KeyHash")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -1016,6 +1054,11 @@ namespace SmaRetail.Data.Migrations
 
                     b.Property<DateTime?>("LastSeenAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1029,6 +1072,9 @@ namespace SmaRetail.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("RemovedAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<int>("Siren")
                         .HasColumnType("int");
@@ -2302,6 +2348,15 @@ namespace SmaRetail.Data.Migrations
                     b.HasOne("SmaRetail.Data.PurchaseOrder", null)
                         .WithMany("Lines")
                         .HasForeignKey("PurchaseOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SmaRetail.Data.RfidAntenna", b =>
+                {
+                    b.HasOne("SmaRetail.Data.RfidReader", null)
+                        .WithMany()
+                        .HasForeignKey("ReaderId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

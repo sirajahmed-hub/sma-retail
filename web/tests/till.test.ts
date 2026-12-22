@@ -496,6 +496,34 @@ describe('RFID at the till', () => {
     await moment()
     expect(inCart(t)).toEqual([tag(3)])
   })
+  it('says in one sentence why tags were not added, for a minute', async () => {
+    const { notAdded } = await import('../src/till/engine')
+    const t = await open()
+    server.claimedElsewhere.add(tag(1)); server.claimedElsewhere.add(tag(2))
+    await t.addTags([tag(1), tag(2), tag(3)])
+    const told = (now = Date.now()) => notAdded(t.state.feed, new Set(inCart(t)), now)
+    expect(told()).toMatch(/^2 tags were not added\. .*another till's cart/)
+    expect(told(Date.now() + 61_000)).toBeNull()
+    server.claimedElsewhere.clear()
+    await t.addTags([tag(1), tag(2)])
+    expect(told()).toBeNull()
+  })
+  it('beeps once for a whole basket, and not for tags that are not added', async () => {
+    let beeps = 0
+    const part = () => ({ connect: (x: unknown) => x, start: () => { beeps++ }, stop() {}, frequency: {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {} } })
+    vi.stubGlobal('AudioContext', class { currentTime = 0; resume = async () => {}; createOscillator = part; createGain = part })
+    const t = await open()
+    server.claimedElsewhere.add(tag(9))
+    reads(t, tag(9)) // refused
+    await moment()
+    expect(beeps).toBe(0)
+    reads(t, tag(1)); reads(t, tag(2))
+    await moment()
+    reads(t, tag(3)) // a weak one that answers a little later
+    await moment()
+    expect(inCart(t)).toHaveLength(3)
+    expect(beeps).toBe(1)
+  })
   it('lists every tag of the cart, also after the page was loaded again', async () => {
     const t = await open()
     await t.addTags([tag(1), tag(2), tag(3)])

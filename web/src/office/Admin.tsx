@@ -6,13 +6,14 @@ import { api, query, useApi } from '../lib/api'
 import { ago, count, dateTime, day, percent, plural, time } from '../lib/format'
 import { Btn, Check, Confirm, Field, FormModal, Modal, Notice, PAGE, Pager, PercentBox, SearchBox, Table, Tag, useToast, useTry } from '../lib/ui'
 import { actionName } from './actions'
+import { AntennaAdmin } from './Stock'
 import { StoreField, useRange, useSession, ZoneField } from './session'
 
 /** What this person may see here: address, name and screen. */
 function useTabs() {
   const { can } = useSession()
   const tabs: [string, string, boolean, ReactNode][] = [
-    ['staff', 'Staff', can('staff'), <Staff />], ['roles', 'Roles', can('staff'), <Roles />], ['hours', 'Hours worked', can('staff'), <Hours />], ['stores', 'Stores', can('settings'), <Stores />], ['tills', 'Tills', can('settings'), <Tills />],
+    ['staff', 'Staff', can('staff'), <Staff />], ['roles', 'Roles', can('staff'), <Roles />], ['hours', 'Hours worked', can('staff'), <Hours />], ['stores', 'Stores', can('settings'), <Stores />], ['tills', 'Tills', can('settings'), <Tills />], ['antennas', 'Antennas', can('settings') && can('rfid'), <AntennaAdmin />],
     ['tax', 'Sales tax', can('settings'), <Taxes />], ['settings', 'Settings', can('settings'), <Settings />], ['audit', 'Audit log', can('audit'), <AuditLog />], ['backups', 'Backups', can('backup'), <Backups />]]
   return tabs.filter((t) => t[2])
 }
@@ -39,9 +40,12 @@ type Role = { id: string; name: string; permissions: string[]; requireTwoFactor:
 type RoleData = { permissions: { key: string; label: string; group: string }[]; roles: Role[] }
 
 function Staff() {
-  const { stores, me } = useSession()
-  const { data, loading, error, reload } = useApi<User[]>('/admin/users')
+  const { stores, me, can } = useSession()
+  const [q, setQ] = useState('')
+  const [page, setPage] = useState(0)
+  const { data, loading, error, reload } = useApi<{ total: number; rows: User[]; cashiers: number; most: number }>('/admin/users' + query({ q, page, size: PAGE }))
   const { data: roles } = useApi<RoleData>('/admin/roles')
+  const [limit, setLimit] = useState<string | null>(null)
   const [open, setOpen] = useState<User | null>(null)
   const [edit, setEdit] = useState<Partial<User> | null>(null)
   const [once, setOnce] = useState<{ who: string; password: string; code?: string } | null>(null)
@@ -49,9 +53,14 @@ function Staff() {
   return (
     <>
       <div className="page-head"><div><h1>Staff</h1><p>Give each person their own account, so the records show who did what.</p></div><Btn look="primary" icon={<Plus size={18} />} onClick={() => setEdit({ userName: '', fullName: '', roleId: roles?.roles.find((r) => r.name === 'Cashier')?.id, storeId: me.storeId ?? stores[0]?.id, active: true })}>Add a person</Btn></div>
-      <section className="card"><Table what={['person', 'people']} rows={data} loading={loading} error={error} rowKey={(u) => u.id} onRow={setOpen} off={(u) => !u.active} empty="No staff yet." cols={[
+      <div className="row between wrap"><div className="filters grow"><SearchBox value={q} onChange={(v) => { setQ(v); setPage(0) }} placeholder="Name, staff number, phone or role" /></div>
+        {data && <span className="row wrap"><span><b className="num">{count(data.cashiers)}</b> of <b className="num">{count(data.most)}</b> cashiers</span>{can('settings') && !me.storeId && <Btn size="small" onClick={() => setLimit(String(data.most))}>Change the limit</Btn>}</span>}</div>
+      <section className="card"><Table rows={data?.rows} loading={loading} error={error} rowKey={(u) => u.id} onRow={setOpen} off={(u) => !u.active} empty="No staff yet." cols={[
         { head: 'Name', cell: (u) => <><span className="strong">{u.fullName}</span><div className="sub">{[u.userName, u.phone].filter(Boolean).join(', ')}</div></> }, { head: 'Role', cell: (u) => <>{u.role}{stores.length > 1 && <div className="sub">{stores.find((s) => s.id === u.storeId)?.name ?? 'All stores'}</div>}</> }, { head: 'Staff no.', cell: (u) => u.staffCode }, { head: 'Last sign-in', cell: (u) => ago(u.lastSignInAt) },
-        { head: '', cell: (u) => <span className="row wrap" style={{ gap: 5 }}>{!u.active && <Tag>Off</Tag>}{locked(u) && <Tag kind="bad" icon={<LockKeyhole />}>Locked</Tag>}{u.clockedIn && <Tag kind="good">Clocked in</Tag>}{u.totpEnabled && <Tag icon={<ShieldCheck />}>Two-step</Tag>}{!u.hasPin && u.active && <Tag kind="warn">No till PIN</Tag>}</span> }]} /></section>
+        { head: '', cell: (u) => <span className="row wrap" style={{ gap: 5 }}>{!u.active && <Tag>Off</Tag>}{locked(u) && <Tag kind="bad" icon={<LockKeyhole />}>Locked</Tag>}{u.clockedIn && <Tag kind="good">Clocked in</Tag>}{u.totpEnabled && <Tag icon={<ShieldCheck />}>Two-step</Tag>}{!u.hasPin && u.active && <Tag kind="warn">No till PIN</Tag>}</span> }]} />
+        {data && <Pager page={page} total={data.total} what={['person', 'people']} onPage={setPage} />}</section>
+      {limit !== null && <FormModal title="Most cashiers" width={420} onClose={() => setLimit(null)} disabled={!(Number(limit) >= 1 && Number(limit) <= 99999)} save={async () => { await api('/admin/settings', { method: 'PUT', body: { 'staff.cashiers': String(Number(limit)) } }); reload() }}>
+        <Field label="How many cashiers can there be?" help="From 1 to 99,999. When all places are taken, nobody can add another cashier. People who are switched off do not count."><input autoFocus data-first inputMode="numeric" maxLength={5} value={limit} onChange={(e) => setLimit(e.target.value.replace(/\D/g, ''))} /></Field></FormModal>}
       {open && <Person user={open} onClose={() => setOpen(null)} onEdit={() => { setEdit(open); setOpen(null) }} onChanged={() => { setOpen(null); reload() }} onPassword={(password) => { setOnce({ who: open.fullName, password }); setOpen(null) }} />}
       {edit && <FormModal title={edit.id ? edit.fullName! : 'Add a person'} width={540} onClose={() => setEdit(null)} disabled={!edit.fullName?.trim() || !edit.userName?.trim() || !edit.roleId} save={async () => {
         const body = { userName: edit.userName, fullName: edit.fullName, staffCode: edit.staffCode || null, roleId: edit.roleId, storeId: edit.storeId || null, active: edit.active, phone: edit.phone ?? '' }
@@ -207,7 +216,7 @@ function Settings() {
   if (!data) return <div className="loading" />
   const v = (k: string) => change[k] ?? data.find((s) => s.key === k)!.value
   const put = (k: string, x: string) => setChange({ ...change, [k]: x })
-  const groups: [string, string[]][] = [['Business', ['business.name']], ['Payment', ['pay.card', 'pay.wallet', 'pay.account', 'pay.cheque']], ['Invoices and statements', ['invoice.header', 'invoice.footer', 'invoice.penalty', 'invoice.grace']], ['Orders to suppliers', ['order.header']], ['Stock notices', ['stock.low', 'stock.critical', 'stock.high']], ['Selling without stock', ['stock.oversell']], ['Labels from the shop scale', ['scale.labels', 'scale.price']], ['Loyalty points', ['loyalty.pointsPer100', 'loyalty.pointValue']], ['Tills', ['till.offlineHours', 'till.silentHours']], ['Backups', ['backup.keep']]]
+  const groups: [string, string[]][] = [['Business', ['business.name']], ['Payment', ['pay.card', 'pay.wallet', 'pay.account', 'pay.cheque']], ['Invoices and statements', ['invoice.header', 'invoice.footer', 'invoice.penalty', 'invoice.grace']], ['Orders to suppliers', ['order.header']], ['Stock notices', ['stock.low', 'stock.critical', 'stock.high']], ['Selling without stock', ['stock.oversell']], ['Labels from the shop scale', ['scale.labels', 'scale.price']], ['Loyalty points', ['loyalty.pointsPer100', 'loyalty.pointValue']], ['Staff', ['staff.cashiers']], ['Tills', ['till.offlineHours', 'till.silentHours']], ['Backups', ['backup.keep']]]
   return (
     <>
       <div className="page-head"><div><h1>Settings</h1><p>They apply to all stores.</p></div><Btn look="primary" disabled={!Object.keys(change).length} onClick={async () => { if (await run(() => api('/admin/settings', { method: 'PUT', body: change }), 'Settings saved')) { setChange({}); reload(); await session() } }}>Save</Btn></div>

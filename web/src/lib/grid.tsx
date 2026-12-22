@@ -63,6 +63,9 @@ export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc,
     else if (top + ROW > el.scrollTop + room) el.scrollTop = top + ROW - room
   }, [at, quiet, count, fresh, base, paged])
   useEffect(() => { if (paged && quiet && box.current) box.current.scrollTop = 0 }, [paged, quiet, base])
+  // Another column came to the front. It must be in sight.
+  const heads = cols.map((c) => c.key).join()
+  useEffect(() => { if (box.current) box.current.scrollLeft = 0 }, [heads])
   const columns: CSSProperties = { gridTemplateColumns: cols.map((c) => (c.grow ? `minmax(${c.w}px, 1fr)` : `${c.w}px`)).join(' ') }
   const wide = cols.reduce((s, c) => s + c.w, 0)
   const keys = (e: Press) => {

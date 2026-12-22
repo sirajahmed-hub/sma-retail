@@ -84,7 +84,7 @@ export default function Orders() {
         <tfoot><tr><td colSpan={5}>Total</td><td className="n">{rs(o.lines.reduce((s, l) => s + cost(l), 0))}</td></tr></tfoot></table></div>)
   return (
     <RecordWindow title="ORDERS" sub={tab === 'sheet' && (edit?.id === null ? 'New order, not saved yet' : here && `Order ${here.number}, ${here.supplier}`)} tabs={[['browse', 'Browse'], ['sheet', 'Order Sheet', !here && !edit], ['waiting', 'Customer Orders']]} tab={tab} onTab={setTab} nav={tab === 'sheet' && edit?.id !== null ? { at: mark, total: rows.length, go } : undefined} tools={[
-      CloseTool(),
+      CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
       { text: 'Print', icon: <Printer size={19} />, off: !here || !!edit, act: () => void run(async () => paperOf(await api<Full>('/orders/' + here!.id))), title: 'Print this order' },
       { text: 'New', icon: <Plus size={19} />, off: !!edit, act: () => setOpen('new'), title: 'New order' },
       { text: 'Post Order', icon: <Send size={18} />, off: tab === 'waiting' || now !== 'draft', act: () => setOpen('post'), title: 'The order goes to the supplier' },

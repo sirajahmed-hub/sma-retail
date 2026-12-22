@@ -10,7 +10,7 @@ namespace SmaRetail.Endpoints;
 public record ReadsBody(ReadIn[] Reads);
 public record LinkBody(Guid VariantId, Guid StoreId, string[] Epcs, bool AddStock = false, DateOnly? Expires = null, string? BatchNo = null);
 public record LookBody(string[] Epcs, Guid? VariantId = null);
-public record RangeBody(int Power);
+public record RangeBody(int Power, int? Antenna = null);
 public record ShelfBody(Guid? StoreId);
 public record GiveBody(Guid VariantId, Guid StoreId);
 public record RetagBody(string Epc, string To);
@@ -29,6 +29,8 @@ public sealed class PieceRow
     public Guid StoreId { get; set; }
     public Guid VariantId { get; set; }
     public string Sku { get; set; } = "";
+    public string? Barcode { get; set; }
+    public string? Supplier { get; set; }
     public string Label { get; set; } = "";
     public string Name { get; set; } = "";
     public string? Dept { get; set; }
@@ -36,7 +38,9 @@ public sealed class PieceRow
     public DateTime? LastSeenAt { get; set; }
     public string? Receipt { get; set; }
 }
-public record ReaderBody(string Name, Guid StoreId, string Purpose, Guid? TillId, bool Active, string? Address = null, string? Antennas = null, int Power = 0, int Siren = 0);
+public record ReaderBody(string Name, Guid StoreId, string Purpose, Guid? TillId, bool Active, string? Address = null, string? Antennas = null, int Power = 0, int Siren = 0, string? Model = null, AntennaBody[]? Jobs = null, int? Beep = null);
+/// <summary>What one antenna is for. A reader sent with these does not use its own purpose.</summary>
+public record AntennaBody(int Number, string Purpose, Guid? TillId = null, int Power = 0);
 public record ReaderTestBody(string? Address);
 public record TagStatusBody(string[] Epcs, string Status);
 
@@ -216,8 +220,17 @@ public static class RfidEndpoints
         }).Needs(Perm.Rfid);
 
         rfid.MapGet("/readers", async (Db db, Current me, ReaderLinks links) =>
-            (await db.RfidReaders.AsNoTracking().Where(r => me.User!.StoreId == null || r.StoreId == me.User.StoreId).OrderBy(r => r.Name).ToListAsync())
-            .Select(r => new { r.Id, r.Name, r.StoreId, r.Purpose, r.TillId, r.Active, r.LastSeenAt, r.Address, r.Antennas, r.Power, r.Siren, State = r.Active && r.Address != "" ? links.State(r.Id) : null })).Needs(Perm.Rfid, Perm.Stock);
+        {
+            var tills = await db.Tills.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name);
+            return (await Spot.Of(db, db.RfidReaders.Where(r => r.RemovedAt == null && (me.User!.StoreId == null || r.StoreId == me.User.StoreId)))).GroupBy(x => x.Reader.Id).Select(g => (g.First().Reader, Spots: g.Select(x => x.Spot).ToList()))
+                .Select(x => new
+                {
+                    x.Reader.Id, x.Reader.Name, x.Reader.StoreId, x.Reader.Purpose, x.Reader.TillId, x.Reader.Active, x.Reader.LastSeenAt, x.Reader.Address, x.Reader.Antennas, x.Reader.Power, x.Reader.Siren, x.Reader.Beep, x.Reader.Model,
+                    // A whole reader that sends by itself counts as one antenna.
+                    Jobs = x.Spots.Select(s => new { Number = Math.Max(1, s.Antenna), s.Purpose, s.TillId, Till = s.TillId is { } t ? tills.GetValueOrDefault(t) : null, s.Power }),
+                    State = x.Reader.Active && x.Reader.Address != "" ? links.State(x.Reader.Id) : null,
+                });
+        }).Needs(Perm.Rfid, Perm.Stock);
 
         // Tries a D2184B before it is saved. It waits for the reader, so it must not hold up anyone's change.
         rfid.MapPost("/readers/test", async (ReaderTestBody b, Db db, ReaderLinks links, CancellationToken stop) =>
@@ -225,7 +238,7 @@ public static class RfidEndpoints
             var address = D2184Reader.CleanAddress(b.Address) ?? throw BadAddress();
             // The reader talks to one program at a time, so one that is connected already speaks for itself.
             if (await db.RfidReaders.AsNoTracking().FirstOrDefaultAsync(r => r.Address == address && r.Active, stop) is { } mine && links.State(mine.Id) is { Kind: "on" } state)
-                return new { Ok = true, state.Text, Tags = (int?)null };
+                return new { Ok = true, Text = state.Text + (state.Plugged is { Length: > 0 } p ? $" Antennas connected: {string.Join(", ", p)}." : ""), Tags = (int?)null, Antennas = state.Plugged?.ToList() };
             try
             {
                 using var reader = await D2184Reader.Connect(address, stop);
@@ -233,15 +246,13 @@ public static class RfidEndpoints
                 var (found, tags) = (new List<int>(), new HashSet<string>());
                 for (var antenna = 1; antenna <= 4; antenna++)
                 {
-                    List<ReadIn>? reads;
-                    try { reads = await reader.Read(antenna, stop); } catch (ReaderProblem) when (antenna > 1) { break; } // a model with fewer antennas
-                    if (reads is null) continue;
+                    if (await reader.Read(antenna, stop) is not { } reads) continue;
                     found.Add(antenna);
                     foreach (var r in reads) tags.Add(r.Epc);
                 }
-                return new { Ok = found.Count > 0, Text = $"The reader answers. Firmware {firmware}. " + (found.Count > 0 ? $"Antennas connected: {string.Join(", ", found)}. Tags in front of it now: {tags.Count}." : "No antenna is connected to it."), Tags = (int?)tags.Count };
+                return new { Ok = found.Count > 0, Text = $"The reader answers. Firmware {firmware}. " + (found.Count > 0 ? $"Antennas connected: {string.Join(", ", found)}. Tags in front of it now: {tags.Count}." : "No antenna is connected to it."), Tags = (int?)tags.Count, Antennas = (List<int>?)found };
             }
-            catch (ReaderProblem e) { return new { Ok = false, Text = e.Message, Tags = (int?)null }; }
+            catch (ReaderProblem e) { return new { Ok = false, Text = e.Message, Tags = (int?)null, Antennas = (List<int>?)null }; }
         }).Needs(Perm.Rfid).RequireRateLimiting("signin").WithMetadata(new OwnTransaction());
 
         rfid.MapPost("/readers", async (ReaderBody b, Db db, Current me, Audit audit, ReaderLinks links, HttpContext ctx) =>
@@ -252,17 +263,29 @@ public static class RfidEndpoints
             var key = Secrets.NewToken();
             r.KeyHash = Secrets.HashToken(key);
             db.RfidReaders.Add(r);
-            await audit.Write("reader.added", r.Name, (r.Purpose + " " + r.Address).Trim(), r.StoreId);
+            await audit.Write("reader.added", r.Name, await Plan(r, db), r.StoreId);
             return new { r.Id, Key = key }; // shown once, never stored
         }).Needs(Perm.Rfid);
 
         rfid.MapPut("/readers/{id:guid}", async (Guid id, ReaderBody b, Db db, Current me, Audit audit, ReaderLinks links, HttpContext ctx) =>
         {
             ctx.Response.OnCompleted(() => { links.Changed(); return Task.CompletedTask; });
-            var r = await db.RfidReaders.FindAsync(id) ?? throw Refuse.NotFound("That reader");
+            var r = await db.RfidReaders.FirstOrDefaultAsync(r => r.Id == id && r.RemovedAt == null) ?? throw Refuse.NotFound("That reader");
             me.NeedStore(r.StoreId);
             await Fill(r, b, db, me);
-            await audit.Write("reader.changed", r.Name, $"{(r.Purpose + " " + r.Address).Trim()}, {(r.Active ? "on" : "off")}", r.StoreId);
+            await audit.Write("reader.changed", r.Name, $"{await Plan(r, db)}, {(r.Active ? "on" : "off")}", r.StoreId);
+            return Results.NoContent();
+        }).Needs(Perm.Rfid);
+
+        // Out of the list: its line is closed, its key stops working, and its antennas are free. Old door alarms keep its name.
+        rfid.MapDelete("/readers/{id:guid}", async (Guid id, Db db, Current me, Audit audit, ReaderLinks links, TimeProvider clock, HttpContext ctx) =>
+        {
+            ctx.Response.OnCompleted(() => { links.Changed(); return Task.CompletedTask; });
+            var r = await db.RfidReaders.FirstOrDefaultAsync(r => r.Id == id && r.RemovedAt == null) ?? throw Refuse.NotFound("That reader");
+            me.NeedStore(r.StoreId);
+            await audit.Write("reader.removed", r.Name, await Plan(r, db), r.StoreId);
+            db.RfidAntennas.RemoveRange(await db.RfidAntennas.Where(a => a.ReaderId == id).ToListAsync());
+            (r.Active, r.TillId, r.RemovedAt) = (false, null, clock.GetUtcNow().UtcDateTime);
             return Results.NoContent();
         }).Needs(Perm.Rfid);
 
@@ -270,17 +293,35 @@ public static class RfidEndpoints
         rfid.MapPost("/readers/{id:guid}/range", async (Guid id, RangeBody b, Db db, Current me, ReaderLinks links, HttpContext ctx) =>
         {
             ctx.Response.OnCompleted(() => { links.Changed(); return Task.CompletedTask; });
-            var r = await db.RfidReaders.FindAsync(id) ?? throw Refuse.NotFound("That reader");
+            var r = await db.RfidReaders.FirstOrDefaultAsync(r => r.Id == id && r.RemovedAt == null) ?? throw Refuse.NotFound("That reader");
             me.NeedStore(r.StoreId);
-            if (r.Purpose == "door") me.Need(Perm.Rfid);
             if (r.Address == "") throw new Refuse("reader.range", "Set the range of this reader on the reader itself.");
-            r.Power = Dbm(b.Power);
+            var own = await db.RfidAntennas.Where(a => a.ReaderId == id).ToListAsync();
+            var these = own.Where(a => b.Antenna is null || a.Number == b.Antenna).ToList();
+            if (own.Count > 0 && these.Count == 0) throw Refuse.NotFound("That antenna");
+            if (own.Count == 0 ? r.Purpose == "door" : these.Any(a => a.Purpose == "door")) me.Need(Perm.Rfid);
+            foreach (var a in these) a.Power = Dbm(b.Power);
+            // An antenna without a range of its own would now send as strongly as this one.
+            if (b.Power > 0) foreach (var a in own.Where(a => a.Power == 0)) a.Power = Usual;
+            if (own.Count == 0 || these.Contains(own.MinBy(a => a.Number)!)) r.Power = Dbm(b.Power);
             return Results.NoContent();
         }).Needs(Perm.Rfid, Perm.Stock);
 
+        // Switches the siren on for a moment, to hear that the port and the wiring are right.
+        rfid.MapPost("/readers/{id:guid}/siren", async (Guid id, Db db, Current me, ReaderLinks links) =>
+        {
+            var r = await db.RfidReaders.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id && r.RemovedAt == null) ?? throw Refuse.NotFound("That reader");
+            me.NeedStore(r.StoreId);
+            if (r.Siren == 0) throw new Refuse("reader.siren", "Choose the port of the siren first, and save.");
+            if (!r.Active || links.State(id) is not { Kind: "on" or "problem", Missing: not null }) throw new Refuse("reader.offline", "The reader is not connected, so it cannot switch anything.", 409);
+            links.Ring(id);
+            var ports = ReaderLinks.Ports(r.Siren);
+            return new { Text = $"Port{(ports.Length > 1 ? "s" : "")} {string.Join(" and ", ports)} {(ports.Length > 1 ? "are" : "is")} on for 10 seconds." };
+        }).Needs(Perm.Rfid).RequireRateLimiting("signin");
+
         rfid.MapPost("/readers/{id:guid}/key", async (Guid id, Db db, Current me, Audit audit) =>
         {
-            var r = await db.RfidReaders.FindAsync(id) ?? throw Refuse.NotFound("That reader");
+            var r = await db.RfidReaders.FirstOrDefaultAsync(r => r.Id == id && r.RemovedAt == null) ?? throw Refuse.NotFound("That reader");
             me.NeedStore(r.StoreId);
             var key = Secrets.NewToken();
             r.KeyHash = Secrets.HashToken(key);
@@ -289,12 +330,13 @@ public static class RfidEndpoints
         }).Needs(Perm.Rfid);
 
         // A scan. The first call says when it began and the next ones ask for everything heard from then on.
-        rfid.MapGet("/readers/{id:guid}/reads", async (Guid id, long? from, Db db, Current me, RfidFeed feed, ReaderLinks links, TimeProvider clock) =>
+        rfid.MapGet("/readers/{id:guid}/reads", async (Guid id, long? from, int? antenna, Db db, Current me, RfidFeed feed, ReaderLinks links, TimeProvider clock) =>
         {
-            var r = await db.RfidReaders.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id) ?? throw Refuse.NotFound("That reader");
+            var r = await db.RfidReaders.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id && r.RemovedAt == null) ?? throw Refuse.NotFound("That reader");
             me.NeedStore(r.StoreId);
             var at = clock.GetUtcNow().ToUnixTimeMilliseconds();
-            var heard = from is { } f ? feed.Heard(id, DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(f, 0, at)).UtcDateTime) : [];
+            var places = Spot.Of(r, await db.RfidAntennas.AsNoTracking().Where(a => a.ReaderId == id).ToListAsync()).Where(s => antenna is null || s.Key == id || s.Antenna == antenna).Select(s => s.Key).Distinct().ToList();
+            var heard = from is { } f ? feed.Heard(places, DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(f, 0, at)).UtcDateTime) : [];
             return new { At = at, Reads = heard.Select(epc => new { Epc = epc }), State = r.Active && r.Address != "" ? links.State(id) : null };
         }).Needs(Perm.Rfid, Perm.Stock);
 
@@ -304,7 +346,7 @@ public static class RfidEndpoints
             return await (from a in db.RfidAlerts.AsNoTracking()
                           where (store == null || a.StoreId == store) && (open != true || a.ClearedAt == null)
                           orderby a.ClearedAt != null, a.At descending
-                          select new { a.Id, a.StoreId, a.Epc, a.At, a.ClearedAt, Flag = db.RfidTags.Where(t => t.Epc == a.Epc).Select(t => t.Flag).FirstOrDefault(), Reader = db.RfidReaders.Where(r => r.Id == a.ReaderId).Select(r => r.Name).FirstOrDefault(),
+                          select new { a.Id, a.StoreId, a.Epc, a.At, a.ClearedAt, Flag = db.RfidTags.Where(t => t.Epc == a.Epc).Select(t => t.Flag).FirstOrDefault(), Reader = db.RfidReaders.Where(r => r.Id == a.ReaderId).Select(r => r.Name).FirstOrDefault() + (a.Antenna > 0 ? ", antenna " + a.Antenna : ""),
                               Product = db.Variants.Where(v => v.Id == a.VariantId).Select(v => v.Product!.Name + (v.Label == "" ? "" : ", " + v.Label)).FirstOrDefault() }).Take(100).ToListAsync();
         }).Needs(Perm.Rfid, Perm.Stock);
 
@@ -340,11 +382,20 @@ public static class RfidEndpoints
             found = found.Where(x => EF.Functions.Like(x.t.Epc, like) || EF.Functions.Like(x.t.Serial, like) || EF.Functions.Like(x.v.Sku, like) || EF.Functions.Like(x.v.Label, like) || EF.Functions.Like(x.v.Product!.Name, like)
                 || db.Categories.Any(c => c.Id == x.v.Product!.CategoryId && EF.Functions.Like(c.Name, like)));
         }
-        return from x in found
-               orderby (x.t.LastSeenAt ?? x.t.CreatedAt) descending, x.t.Epc
+        // What is searched in also puts the list in order. Without it, what was read last comes first.
+        var sorted = (by switch
+        {
+            "sku" or "code" => found.OrderBy(x => x.v.Sku), "barcode" => found.InOrder(x => x.v.Barcode), "epc" => found.OrderBy(x => x.t.Epc),
+            "dept" => found.InOrder(x => db.Categories.Where(c => c.Id == x.v.Product!.CategoryId).Select(c => c.Name).FirstOrDefault()).ThenBy(x => x.v.Product!.Name),
+            "supplier" => found.InOrder(x => db.Suppliers.Where(s => s.Id == x.v.Product!.SupplierId).Select(s => s.Name).FirstOrDefault()).ThenBy(x => x.v.Product!.Name),
+            "name" => found.OrderBy(x => x.v.Product!.Name).ThenBy(x => x.v.Label),
+            _ => found.OrderByDescending(x => x.t.LastSeenAt ?? x.t.CreatedAt),
+        }).ThenByDescending(x => x.t.LastSeenAt ?? x.t.CreatedAt).ThenBy(x => x.t.Epc);
+        return from x in sorted
                select new PieceRow
                {
                    Epc = x.t.Epc, Serial = x.t.Serial, Status = x.t.Status, Flag = x.t.Flag, PickedAt = x.t.PickedAt, Expires = x.t.Expires, Made = x.t.Made && x.t.LastSeenAt == null, StoreId = x.t.StoreId, VariantId = x.t.VariantId, Sku = x.v.Sku, Label = x.v.Label, Name = x.v.Product!.Name,
+                   Barcode = x.v.Barcode, Supplier = db.Suppliers.Where(s => s.Id == x.v.Product!.SupplierId).Select(s => s.Name).FirstOrDefault(),
                    Dept = db.Categories.Where(c => c.Id == x.v.Product!.CategoryId).Select(c => c.Name).FirstOrDefault(), CreatedAt = x.t.CreatedAt, LastSeenAt = x.t.LastSeenAt,
                    Receipt = db.Sales.Where(s => s.Id == x.t.SaleId).Select(s => s.ReceiptNo).FirstOrDefault(),
                };
@@ -353,20 +404,61 @@ public static class RfidEndpoints
     private static async Task Fill(RfidReader r, ReaderBody b, Db db, Current me)
     {
         me.NeedStore(b.StoreId);
-        if (b.Purpose is not ("till" or "stock" or "shelf" or "trolley" or "door")) throw new Refuse("reader.purpose", "Choose what the reader is for.");
-        if (b.Purpose == "till" && !await db.Tills.AnyAsync(t => t.Id == b.TillId && t.StoreId == b.StoreId)) throw new Refuse("reader.till", "Choose the till this reader belongs to.");
+        var jobs = (b.Jobs ?? []).OrderBy(j => j.Number).ToList();
+        if (b.Jobs is not null)
+        {
+            if (jobs.Count == 0) throw new Refuse("reader.antennas", "Choose what at least one antenna is for.");
+            var most = !string.IsNullOrWhiteSpace(b.Address) || b.Model == "U300-4" ? 4 : b.Model == "U300" ? 8 : 16;
+            if (jobs.Any(j => j.Number < 1 || j.Number > most) || jobs.DistinctBy(j => j.Number).Count() < jobs.Count) throw new Refuse("reader.antennas", $"This reader has antennas 1 to {most}, and each has one place.");
+            if (jobs.Any(j => j.Power > 0) && jobs.Any(j => j.Power == 0)) throw new Refuse("reader.power", "Choose the range of every antenna.");
+            b = b with { Purpose = jobs[0].Purpose, TillId = jobs[0].TillId, Antennas = string.Join(',', jobs.Select(j => j.Number)), Power = jobs[0].Power };
+        }
+        var works = jobs.Count > 0 ? jobs : [new(1, b.Purpose, b.TillId, b.Power)];
+        if (works.Any(j => j.Purpose is not ("till" or "stock" or "shelf" or "trolley" or "door"))) throw new Refuse("reader.purpose", "Choose what the reader is for.");
+        var tills = works.Where(j => j.Purpose == "till").Select(j => j.TillId ?? Guid.Empty).Distinct().ToList();
+        if (await db.Tills.CountAsync(t => tills.Contains(t.Id) && t.StoreId == b.StoreId) < tills.Count) throw new Refuse("reader.till", "Choose the till this reader belongs to.");
         r.Name = Common.Text(b.Name, "The reader name", 60);
         r.StoreId = b.StoreId; r.Purpose = b.Purpose; r.TillId = b.Purpose == "till" ? b.TillId : null; r.Active = b.Active;
         r.Address = string.IsNullOrWhiteSpace(b.Address) ? "" : D2184Reader.CleanAddress(b.Address) ?? throw BadAddress();
-        r.Siren = b.Purpose != "door" || r.Address == "" ? 0 : b.Siren is 0 or 3 or 4 ? b.Siren : throw new Refuse("reader.siren", "A siren is on output 3 or 4 of the reader.");
-        if (r.Address == "" && b.Purpose == "shelf") throw new Refuse("reader.shelf", "A shelf reader must be a D2184B on a cable. It has to look all the time to notice that something was taken.");
-        if (r.Address == "") return;
-        if (await db.RfidReaders.Where(x => x.Address == r.Address && x.Active && x.Id != r.Id).Select(x => x.Name).FirstOrDefaultAsync() is { } other && r.Active) throw new Refuse("reader.address", $"\"{other}\" uses that address already.", 409);
+        r.Model = r.Address == "" && b.Model is "U300" or "U300-4" ? b.Model : ""; // with 8 or with 4 antennas
+        r.Siren = works.All(j => j.Purpose != "door") || r.Address == "" ? 0 : b.Siren is 0 or 3 or 4 or ReaderLinks.BothPorts ? b.Siren : throw new Refuse("reader.siren", "A siren is on port 3 or 4 of the reader.");
+        r.Beep = r.Address == "" ? null : b.Beep is null or 0 or 1 or 2 ? b.Beep : throw new Refuse("reader.beep", "Choose when the reader beeps.");
+        if (r.Address == "" && works.Any(j => j.Purpose == "shelf")) throw new Refuse("reader.shelf", "A shelf reader must be a D2184B on a cable. It has to look all the time to notice that something was taken.");
+        await Place(r, jobs, db);
+        if (r.Address == "") { r.Antennas = b.Jobs is null ? "1" : b.Antennas!; return; }
+        if (r.Active && await db.RfidReaders.Where(x => x.Address == r.Address && x.Active && x.Id != r.Id).Join(db.Stores, x => x.StoreId, s => s.Id, (x, s) => new { x.Name, Store = s.Name }).FirstOrDefaultAsync() is { } other)
+            throw new Refuse("reader.address", $"This reader is connected already, as \"{other.Name}\" at {other.Store}. Press Cancel and open it in the list to change it.", 409);
         var antennas = (b.Antennas ?? "1").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().Order().ToArray();
         if (antennas.Length == 0 || antennas.Any(a => a is not ("1" or "2" or "3" or "4"))) throw new Refuse("reader.antennas", "Choose at least one antenna, from 1 to 4.");
         r.Antennas = string.Join(',', antennas); r.Power = Dbm(b.Power);
     }
 
+    /// <summary>Keeps the antennas that were there, so what lies before one is not told again only because another was changed.</summary>
+    private static async Task Place(RfidReader r, List<AntennaBody> jobs, Db db)
+    {
+        var there = await db.RfidAntennas.Where(a => a.ReaderId == r.Id).ToListAsync();
+        db.RfidAntennas.RemoveRange(there.Where(a => jobs.All(j => j.Number != a.Number)));
+        foreach (var j in jobs)
+        {
+            var a = there.Find(a => a.Number == j.Number);
+            if (a is null) db.RfidAntennas.Add(a = new RfidAntenna { ReaderId = r.Id, Number = j.Number });
+            a.Purpose = j.Purpose; a.TillId = j.Purpose == "till" ? j.TillId : null; a.Power = r.Address == "" ? 0 : Dbm(j.Power);
+        }
+    }
+
+    /// <summary>For the audit log: "192.168.0.178:4001. Antenna 1: LHR till 1, antenna 2: door".</summary>
+    private static async Task<string> Plan(RfidReader r, Db db)
+    {
+        await db.SaveChangesAsync();
+        var spots = Spot.Of(r, await db.RfidAntennas.Where(a => a.ReaderId == r.Id).ToListAsync());
+        if (spots[0].Key == r.Id) return (r.Purpose + " " + r.Address).Trim();
+        var tills = await db.Tills.AsNoTracking().Where(t => t.StoreId == r.StoreId).ToDictionaryAsync(t => t.Id, t => t.Name);
+        var each = string.Join(", ", spots.Select(s => $"antenna {s.Antenna}: {(s.TillId is { } t ? tills.GetValueOrDefault(t, "till") : s.Purpose)}"));
+        return r.Address == "" ? each : $"{r.Address}, {each}";
+    }
+
+    /// <summary>The range of an antenna nobody chose one for, in dBm.</summary>
+    private const int Usual = 26;
     private static int Dbm(int power) => power is 0 or (>= 20 and <= 33) ? power : throw new Refuse("reader.power", "The power is between 20 and 33 dBm.");
 
     private static Refuse BadAddress() => new("reader.address", "Enter the reader's address on your own network, such as 192.168.0.178:4001, or its serial port, such as COM3.");

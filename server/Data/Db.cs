@@ -109,6 +109,7 @@ public class Db(DbContextOptions<Db> options, Versions versions) : DbContext(opt
     public DbSet<InvoicePayment> InvoicePayments => Set<InvoicePayment>();
     public DbSet<RfidTag> RfidTags => Set<RfidTag>();
     public DbSet<RfidReader> RfidReaders => Set<RfidReader>();
+    public DbSet<RfidAntenna> RfidAntennas => Set<RfidAntenna>();
     public DbSet<RfidAlert> RfidAlerts => Set<RfidAlert>();
     public DbSet<MoneyAccount> MoneyAccounts => Set<MoneyAccount>();
     public DbSet<MoneyEntry> MoneyEntries => Set<MoneyEntry>();
@@ -126,7 +127,7 @@ public class Db(DbContextOptions<Db> options, Versions versions) : DbContext(opt
         ["Name"] = 200, ["FirstName"] = 100, ["LastName"] = 120, ["FullName"] = 200, ["UserName"] = 60, ["Title"] = 60, ["Company"] = 200, ["Contact"] = 250, ["Code"] = 60, ["StaffCode"] = 20,
         ["City"] = 100, ["State"] = 100, ["Zip"] = 40, ["Country"] = 100, ["Phone"] = 60, ["Mobile"] = 60, ["Fax"] = 60, ["Email"] = 254, ["AccountNo"] = 60,
         ["Label"] = 100, ["Sku"] = 60, ["Barcode"] = 100, ["Bin"] = 60, ["Unit"] = 20, ["SubCategory"] = 100, ["Colour"] = 20, ["Epc"] = 96, ["Serial"] = 60,
-        ["Kind"] = 20, ["Status"] = 20, ["Purpose"] = 20, ["Address"] = 400, ["Antennas"] = 20, ["Scope"] = 20, ["FromItem"] = 20, ["ServiceType"] = 20, ["CommissionType"] = 20, ["Method"] = 20, ["Card"] = 20,
+        ["Kind"] = 20, ["Status"] = 20, ["Purpose"] = 20, ["Model"] = 20, ["Address"] = 400, ["Antennas"] = 20, ["Scope"] = 20, ["FromItem"] = 20, ["ServiceType"] = 20, ["CommissionType"] = 20, ["Method"] = 20, ["Card"] = 20,
         ["ReceiptNo"] = 60, ["Reference"] = 200, ["BatchNo"] = 60, ["Coupon"] = 60, ["TokenHash"] = 100, ["KeyHash"] = 100, ["EnrolCodeHash"] = 100, ["Hash"] = 100, ["Key"] = 60, ["Action"] = 60, ["Ip"] = 60,
     };
 
@@ -210,6 +211,9 @@ public class Db(DbContextOptions<Db> options, Versions versions) : DbContext(opt
         b.Entity<RfidTag>().Property(x => x.Flag).HasComputedColumnSql("CASE WHEN [Status] = 'sold' THEN 2 WHEN [Status] IN ('in-stock', 'missing') AND [PickedAt] IS NOT NULL THEN 0 WHEN [Status] = 'in-stock' THEN 1 END", stored: true);
         b.Entity<RfidTag>().HasIndex(x => new { x.VariantId, x.Serial }).IsUnique().HasFilter("[Serial] <> ''");
         b.Entity<RfidReader>().HasIndex(x => x.KeyHash).IsUnique();
+        b.Entity<RfidAntenna>().HasIndex(x => new { x.ReaderId, x.Number }).IsUnique();
+        b.Entity<RfidAntenna>().HasIndex(x => x.TillId);
+        b.Entity<RfidAntenna>().HasOne<RfidReader>().WithMany().HasForeignKey(x => x.ReaderId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<RfidAlert>().HasIndex(x => new { x.StoreId, x.At });
         b.Entity<MoneyEntry>().HasIndex(x => new { x.StoreId, x.Date });
 

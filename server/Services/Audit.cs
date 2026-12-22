@@ -92,6 +92,7 @@ public sealed class SettingsStore(Db db)
         ["stock.low"] = ("10", "Low: tell the admin when fewer than this many are left", "For every item at each store. An item with its own reorder level is also low at that level."),
         ["stock.critical"] = ("3", "Critical: when fewer than this many are left", ""),
         ["stock.high"] = ("500", "High: when there are more than this many", "0 turns this one off."),
+        ["staff.cashiers"] = ("99999", "Most cashiers you can have", "From 1 to 99999. A cashier is anyone who can sell at a till but has no office work. People who are switched off do not count."),
         ["till.offlineHours"] = ("72", "Hours a cashier can sign in without a connection", "Counted from their last sign-in with a connection."),
         ["till.silentHours"] = ("12", "Warn when a till has not been in touch for this many hours", ""),
         ["pay.card"] = ("on", "Accept card", "on or off"),
@@ -121,6 +122,17 @@ public sealed class SettingsStore(Db db)
     }
 
     public async Task<long> Number(string key) => long.TryParse(await Get(key), out var n) ? n : long.Parse(Known[key].Default);
+
+    /// <summary>The roles that make someone a cashier: they sell, and do nothing in the office.</summary>
+    public static bool IsCashier(Role role) => role.PermissionSet() is var p && p.Contains(Perm.Sell) && p.IsSubsetOf(AtTill);
+    private static readonly HashSet<string> AtTill = [.. Perm.All.Where(p => p.Group == "Till").Select(p => p.Key)];
+
+    /// <summary>How many cashiers can sign in now, not counting this person.</summary>
+    public async Task<int> Cashiers(Guid? but = null)
+    {
+        var roles = (await db.Roles.AsNoTracking().ToListAsync()).Where(IsCashier).Select(r => r.Id).ToList();
+        return await db.Users.CountAsync(u => u.Active && u.Id != but && roles.Contains(u.RoleId));
+    }
 
     public async Task<Limits> Limits() => new(await Number("stock.critical") * 1000, await Number("stock.low") * 1000, await Number("stock.high") * 1000);
 
