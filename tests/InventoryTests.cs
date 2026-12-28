@@ -180,22 +180,39 @@ public class InventoryTests(Shop shop)
     }
 
     [Fact]
-    public async Task The_usual_margin_of_a_department_is_what_is_left_after_the_tax()
+    public async Task A_new_item_comes_in_with_the_epc_of_every_piece_or_not_at_all()
     {
         var owner = await shop.OwnerNow();
-        var dept = (Guid)(await owner.Post("/categories", new { name = "Margin " + Guid.NewGuid().ToString("N")[..8], colour = "#2a78d6" })).Ok()["id"]!;
-        async Task<long?> Usual() => (long?)(await owner.Get($"/inventory/suggest?name=Tea&categoryId={dept}&storeId={shop.Lahore}")).Ok()["marginBp"];
-        async Task Move(Guid product, long price)
+        string New() => "E280" + Guid.NewGuid().ToString("N")[..20].ToUpperInvariant();
+        var (a, b, c) = (New(), New(), New());
+        async Task<Answer> Add(string sku, int stock, string[]? epcs, bool give = false) => await owner.Post("/products", new
         {
-            var full = (await owner.Get("/products/" + product)).Ok().Body!.AsObject();
-            (full["categoryId"], full["picture"], full["variants"]![0]!["price"]) = (dept, null, price);
-            (await owner.Put("/products/" + product, full)).Ok();
-        }
-        Assert.Null(await Usual());
-        await Move((await Item(0)).Product, 11800); // 118 with 18 of tax in it, and it costs 50
-        Assert.Equal(5000, await Usual());
-        await Move((await Item(0)).Product, 5500); // 46.61 without the tax, so it loses money
-        Assert.Equal(5000, await Usual());
+            name = "Upload " + sku, categoryId = shop.Category, taxRateId = shop.Gst, kind = "standard", unit = "pc", soldByWeight = false, trackExpiry = false, trackRfid = true, active = true, giveEpcs = give, stockStoreId = shop.Lahore,
+            variants = new[] { new { label = "", sku, barcode = "B" + sku, price = 11800, cost = 5000, reorderPoint = 0, reorderQty = 0, inStock = stock * 1000, active = true, tags = epcs } },
+        });
+        string Sku() => "UP-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+        async Task<bool> There(string sku) => (await owner.Post("/products/known", new { codes = new[] { sku } })).Ok().Body!.AsArray().Count > 0;
+
+        var (short1, twice, good, taken, rest) = (Sku(), Sku(), Sku(), Sku(), Sku());
+        var few = await Add(short1, 2, [a]);
+        few.Is(400, "epc.needed");
+        Assert.Contains("1 of 2 read", few.Body!["title"]!.ToString());
+        (await Add(twice, 2, [a, a])).Is(400, "epc.twice");
+        Assert.False(await There(short1) || await There(twice)); // nothing of it was kept
+
+        Assert.Equal(2, (int)(await Add(good, 2, [a, b])).Ok()["epcs"]!);
+        var used = await Add(taken, 1, [a]);
+        used.Is(400, "receive.tag");
+        Assert.Contains("belongs to Upload " + good, used.Body!["title"]!.ToString());
+        Assert.False(await There(taken));
+        Assert.Equal(3, (int)(await Add(rest, 3, [c], give: true)).Ok()["epcs"]!); // one was read, the system gives two
+
+        // The check before an upload: by SKU or barcode, in any case, with what is in stock.
+        var known = (await owner.Post("/products/known", new { codes = new[] { good.ToLowerInvariant(), "B" + rest, "NOT-THERE" } })).Ok().Body!.AsArray();
+        Assert.Equal([(good, 2000L), (rest, 3000L)], known.Select(k => ((string)k!["sku"]!, (long)k["onHand"]!)).OrderBy(k => k.Item1 == rest));
+        Assert.All(known, k => Assert.Equal((shop.Lahore, (long)k!["onHand"]!), ((Guid)k["stores"]!.AsArray().Single()!["storeId"]!, (long)k["stores"]![0]!["onHand"]!)));
+        var look = (await owner.Post("/rfid/look", new { epcs = new[] { a, New() } })).Ok().Body!.AsArray();
+        Assert.Equal([false, true], look.Select(t => (bool)t!["free"]!));
     }
 
     [Fact]
@@ -221,9 +238,52 @@ public class InventoryTests(Shop shop)
         Assert.NotEqual(first, await At());
         Assert.Equal("image/png", (await owner.Get("/photos/" + x.Product)).Raw.Content.Headers.ContentType!.MediaType);
 
+        // What is kept is the small file itself. A photo that was not made small, or that is no picture, is refused.
+        Assert.Equal(8, await shop.Query<long>("SELECT DATALENGTH(Data) FROM Photos WHERE OwnerId = @p", ("@p", x.Product)));
+        string Jpeg(int size) => "data:image/jpeg;base64," + Convert.ToBase64String([0xFF, 0xD8, 0xFF, .. new byte[size - 3]]);
+        foreach (var size in new[] { 5 * 1024 + 1, 5 * 1024 + 40, 30_000 }) { full["picture"] = Jpeg(size); (await owner.Put("/products/" + x.Product, full)).Is(400, "photo.big"); }
+        full["picture"] = Jpeg(5 * 1024); // 5 KB is the most
+        (await owner.Put("/products/" + x.Product, full)).Ok();
+        full["picture"] = "data:image/jpeg;base64," + Convert.ToBase64String("<script>"u8);
+        (await owner.Put("/products/" + x.Product, full)).Is(400, "photo.kind");
+
         // Only items' photos are given out here. A client's photo is personal.
         var client = (Guid)(await owner.Post("/customers", new { firstName = "Face", phone = "0300" + Random.Shared.Next(1_000_000, 9_999_999), picture = "data:image/jpeg;base64," + Pixel })).Ok()["id"]!;
         Assert.Equal(HttpStatusCode.NotFound, (await owner.Get("/photos/" + client)).Status);
         (await shop.NewBrowser().Get("/photos/" + x.Product)).Is(401, "auth.required");
     }
+
+    [Fact]
+    public async Task Two_people_with_one_list_do_not_read_the_same_item()
+    {
+        var (one, two) = (await shop.OwnerNow(), await shop.OwnerNow());
+        var (mine, theirs, x, y) = (Guid.NewGuid(), Guid.NewGuid(), "RN-" + Guid.NewGuid().ToString("N")[..8], "RN-" + Guid.NewGuid().ToString("N")[..8]);
+        async Task<string[]> Tell(Browser who, Guid window, string code) => [.. (await who.Post("/products/reading", new { window, code })).Ok().Body!.AsArray().Select(b => (string)b!["code"]!).Where(c => c.StartsWith("RN-"))];
+        Assert.Empty(await Tell(one, mine, x));
+        Assert.Equal([x.ToUpperInvariant()], await Tell(two, theirs, x.ToUpperInvariant())); // it is taken, however it is written
+        Assert.Equal([x.ToUpperInvariant()], await Tell(two, theirs, y));
+        Assert.Equal([y.ToUpperInvariant()], await Tell(one, mine, x)); // still mine
+        Assert.Equal([y.ToUpperInvariant()], await Tell(one, mine, "")); // finished with it
+        Assert.Empty(await Tell(two, theirs, x));
+        Assert.Equal([x.ToUpperInvariant()], await Tell(one, mine, ""));
+        Assert.Empty(await Tell(two, theirs, ""));
+        (await one.Post("/products/reading", new { window = mine, code = new string((char)65, 201) })).Is(400, "import.code");
+        (await one.Post("/products/reading", new { window = mine })).Is(400, "import.code");
+    }
+
+    [Fact]
+    public void An_item_is_free_again_when_its_reader_is_gone()
+    {
+        var clock = new Later();
+        var now = new SmaRetail.Services.ReadingNow(clock);
+        var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
+        Assert.Empty(now.Tell(a, a, "Ali", "X"));
+        clock.Now = clock.Now.AddSeconds(19);
+        Assert.Equal("Ali", Assert.Single(now.Tell(b, b, "Sana", "X")).Name);
+        clock.Now = clock.Now.AddSeconds(2);
+        Assert.Empty(now.Tell(b, b, "Sana", "X"));
+        Assert.Equal("Sana", Assert.Single(now.Tell(a, a, "Ali", "X")).Name);
+    }
+
+    private sealed class Later : TimeProvider { public DateTimeOffset Now = new(2026, 12, 23, 9, 0, 0, TimeSpan.Zero); public override DateTimeOffset GetUtcNow() => Now; }
 }

@@ -191,6 +191,9 @@ public class SecurityTests(Shop shop)
         var s = t.Sale([(v, 1000, 11800, 1800)]);
         Assert.Equal("done", (string?)(await t.Sync("sale", s))["status"]);
         (await m.Get($"/sales/{(Guid)s["id"]!}")).Is(403, "store.denied");
+        (await m.Get($"/sales/{(Guid)s["id"]!}/receipt")).Is(403, "store.denied");
+        // Nor does the whole number of a receipt open another store's sale.
+        Assert.Empty((await m.Get($"/sales?from=2026-01-01&to=2030-12-31&q={(string)s["receiptNo"]!}")).Ok()["rows"].AsArray());
         // Asking for "all stores" means all of theirs, not everyone's.
         var seen = (await m.Get("/sales?from=2026-01-01&to=2030-12-31")).Ok()["rows"].AsArray();
         Assert.DoesNotContain(seen, r => (string)r!["store"]! == "Islamabad");
@@ -350,31 +353,6 @@ public class SecurityTests(Shop shop)
         (await (await shop.OwnerNow()).Post($"/admin/tills/{a.Id}/block")).Ok();
         (await Get(a.Id, "/till/data")).Is(401, "till.unknown");
         (await Get(b.Id, "/till/data")).Ok();
-    }
-
-    [Fact]
-    public async Task Only_someone_who_may_make_set_up_codes_can_open_tills_without_one()
-    {
-        var old = await shop.OpenTill();
-        var fresh = await NewTill(shop.Islamabad);
-        var ids = new { tillIds = new[] { old.Id, fresh.Id } };
-        (await old.Http.Post("/admin/tills/here", ids)).Is(401, "auth.password");
-        (await shop.NewBrowser().Post("/admin/tills/here", ids)).Is(401, "auth.required");
-        var manager = await shop.Office("Manager", shop.Lahore);
-        (await manager.Http.Post("/admin/tills/here", ids)).Is(403, "auth.denied");
-        (await manager.Http.Get("/till/choices")).Is(401, "till.unknown");
-
-        var owner = await shop.OwnerNow();
-        (await owner.Post("/admin/tills/here", new { tillIds = Array.Empty<Guid>() })).Is(400, "till.choose");
-        (await owner.Post("/admin/tills/here", ids)).Ok();
-        (await owner.Post("/admin/tills/here", ids)).Ok(); // asking again changes nothing
-        foreach (var id in ids.tillIds) Assert.Equal(id, (Guid)(await owner.Send(HttpMethod.Get, "/till/data", null, As(id))).Ok()["till"]["id"]!);
-        (await old.Http.Get("/till/data")).Is(401, "till.unknown"); // a till is only ever one device
-        (await shop.NewBrowser().Post("/till/enrol", new { code = fresh.Code })).Is(401, "till.code"); // and its old code is spent
-        var rows = (await owner.Get("/admin/tills")).Ok().Body!.AsArray();
-        Assert.All(ids.tillIds, id => Assert.True((bool)rows.First(t => (Guid)t!["id"]! == id)!["here"]!));
-        // The owner is still signed in to the office, and that does not count as being signed in at the till.
-        (await owner.Send(HttpMethod.Get, "/till/sales", null, As(fresh.Id))).Is(401, "auth.required");
     }
 
     [Fact]

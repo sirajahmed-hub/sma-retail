@@ -23,6 +23,36 @@ export function piecesBody(rows: PieceRow[], n: number, from: Source) {
 /** With the company's own tags, how many pieces nobody has read yet. No EPC is made up for those. */
 export const tagsMissing = (rows: PieceRow[], n: number, from: Source) => (from === 'read' ? n - rows.slice(0, n).filter((r) => cleanEpc(r.epc)).length : 0)
 
+/** When stock goes down, how many of the pieces with a tag have to be named, so that the right tags come off. Quantities are in thousandths. */
+export const toName = (tags: number, out: number, left: number) => (left <= 0 ? 0 : Math.max(0, Math.min(Math.floor(out / 1000), tags - Math.floor(left / 1000))))
+
+/** An EPC that cannot be used because something has it already, and what that is. */
+export type Dupe = { epc: string; of: string }
+
+/** Tags that were read, put with those of one item. "taken" says what has an EPC already: another item, or another line. Each is reported once. */
+export function takeTags(have: string[], dupes: Dupe[], fresh: string[], taken: Map<string, string>): { epcs: string[]; dupes: Dupe[] } {
+  const epcs = [...have], all = [...dupes]
+  for (const epc of fresh) {
+    const of = taken.get(epc)
+    if (of) { if (!all.some((d) => d.epc === epc)) all.push({ epc, of }) } else if (!epcs.includes(epc)) epcs.push(epc)
+  }
+  return { epcs, dupes: all }
+}
+
+/** What to say about duplicates: one line for each item that has them already. */
+export function dupeLines(dupes: Dupe[]): string[] {
+  const by = new Map<string, string[]>()
+  for (const d of dupes) by.set(d.of, [...(by.get(d.of) ?? []), d.epc])
+  return [...by].map(([of, epcs]) => (epcs.length === 1 ? `Duplicate EPC: ${epcs[0]} belongs to ${of} already.` : `${epcs.length} duplicate EPCs belong to ${of} already: ${epcs.slice(0, 2).join(', ')}${epcs.length > 2 ? ' and more' : ''}.`))
+}
+
+/** EPCs entered more than once in one list of pieces. */
+export function typedTwice(rows: PieceRow[]): Set<string> {
+  const seen = new Set<string>(), twice = new Set<string>()
+  for (const r of rows) { const e = cleanEpc(r.epc); if (e) (seen.has(e) ? twice : seen).add(e) }
+  return twice
+}
+
 /** The EPCs in a file from a handheld, whatever else is in it. One EPC may be written in groups of four, and one line may hold several. */
 export function epcsIn(text: string): string[] {
   const found = text.split(/[\r\n\t,;"'|]+/).flatMap((cell) => { const parts = cell.trim().split(/\s+/).map(cleanEpc); return parts.some((p) => p) ? parts : [cleanEpc(cell)] })

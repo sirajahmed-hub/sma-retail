@@ -4,11 +4,12 @@ import { api, query, useApi } from '../lib/api'
 import { addDays, count, dateTime, day, methodName, money, percent, plural, qty, rs } from '../lib/format'
 import type { GridCol } from '../lib/grid'
 import { useSearchParams } from '../lib/nav'
-import { Btn, Check, Field, FormModal, Modal, MoneyBox, Notice, Seg, Table, usePrint, useToast, useTry } from '../lib/ui'
+import { ticksSaved } from '../lib/pick'
+import { Btn, Check, Field, FormModal, Modal, MoneyBox, Notice, Table, usePrint, useToast, useTry } from '../lib/ui'
 import { PaymentDialog, type Account } from './pay'
 import { StoreField, useSession } from './session'
 import { Letterhead, StatementDialog } from './statement'
-import { allRows, Browse, CloseTool, commonTools, HelpBox, ListSheet, RecordWindow, saveCsv, useSheet, type Flagged, type Sheet } from './window'
+import { SELECTING, allRows, Browse, CloseTool, commonTools, HelpBox, ListSheet, RecordWindow, saveCsv, useSheet, type Flagged, type Sheet } from './window'
 
 // The INVOICES window: every sale on account, what is still owed on it, and its payments.
 
@@ -39,7 +40,7 @@ export default function Invoices() {
   const { can, store, zone, business, today } = useSession()
   const [params] = useSearchParams()
   const sheet = useMemo<Sheet<Row>>(() => ({ path: '/invoices', kind: 'invoices', cols: cols(zone), sort: 'date', desc: true, mayFlag: true, name: ['invoice', 'invoices'], front: { name: ['first', 'last'] }, extra: { storeId: store || undefined },
-    by: [['', 'Anything'], ['no', 'Invoice no.'], ['name', 'Name'], ['company', 'Company'], ['account', 'Acct. no.']], show: [['', 'All invoices'], ['open', 'Only with a balance'], ['flagged', 'Only ticked'], ['off', 'Only deleted']] }), [store, zone])
+    by: [['', 'Anything'], ['no', 'Invoice no.'], ['name', 'Name'], ['company', 'Company'], ['account', 'Acct. no.']], show: [['', 'All invoices'], ['open', 'Only with a balance'], ['flagged', 'Only selected'], ['off', 'Only deleted']] }), [store, zone])
   const [tab, setTab] = useState<Tab>('browse')
   const [open, setOpen] = useState<Open>(null)
   const s = useSheet<Row, { total: number; owed: number }>(sheet, { q: params.get('q') ?? '', show: params.get('show') ?? '' }, tab === 'browse' && !open)
@@ -49,12 +50,11 @@ export default function Invoices() {
   const changed = () => { reload(); s.reload() }
   const { print, paper } = usePrint()
   const run = useTry()
-  const say = useToast()
   const common = commonTools(s, { locked: false, onFind: () => { setTab('browse'); setTimeout(() => document.querySelector<HTMLInputElement>('.look-for input')?.focus()) }, onHelp: () => setOpen('help') })
   const one = async (id: string) => { const f = await api<Full>('/invoices/' + id); return <InvoiceSheet key={id} x={f} /> }
   const flagged = async () => {
     const rows = await allRows<Row>('/invoices' + query({ show: 'flagged', storeId: store }), 100)
-    if (!rows.length) { say('Tick some invoices first, with the box in front of each line in Browse.', true); return }
+    if (!rows.length && here) rows.push(here)
     const sheets = []
     for (const r of rows) sheets.push(await one(r.id))
     print(<>{sheets}</>)
@@ -69,8 +69,8 @@ export default function Invoices() {
   return (
     <RecordWindow title="INVOICES" sub={tab !== 'browse' && here && `${here.receiptNo}${full ? `, ${full.customer.name}` : ''}`} tabs={[['browse', 'Browse'], ['detail', 'Detail', !here], ['payment', 'Payment', !here]]} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go: s.setAt }} tools={[
       CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
-      { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Current invoice', () => here && void run(async () => print(await one(here.id)))], ['Ticked invoices', () => void run(flagged)], ['Account statements', () => setOpen('statement')], ['Receivables', () => void run(receivables)], ['Save the list as a file (CSV)', () => void run(csv)]] },
-      can('void') && { text: 'Delete', icon: <Trash2 size={19} />, off: !mayDelete, act: () => setOpen('delete'), title: 'Delete this invoice, or the ticked ones' },
+      { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Current invoice', () => here && void run(async () => print(await one(here.id)))], ['The selected invoices', () => void run(flagged)], ['Account statements', () => setOpen('statement')], ['Receivables', () => void run(receivables)], ['Save the list as a file (CSV)', () => void run(csv)]] },
+      can('void') && { text: 'Delete', icon: <Trash2 size={19} />, off: !mayDelete, act: () => void ticksSaved().then(() => setOpen('delete')), title: 'Delete the selected invoices' },
       common.flags, common.find, common.sort, common.split,
       { text: 'Stat', icon: <ChartPie size={19} />, act: () => setOpen('stat'), title: 'How much is owed, and for how long' },
       can('settings') && { text: 'Head', icon: <FileText size={19} />, act: () => setOpen('head'), title: 'The lines at the top and bottom of a printed invoice' },
@@ -91,8 +91,8 @@ export default function Invoices() {
       {open === 'refund' && full && <PaymentDialog title={`Refund on ${full.receiptNo}`} owed={0} reason action="Record refund" onClose={() => setOpen(null)} save={async (b) => { await api(`/invoices/${full.id}/refund`, { body: { ...b, reason: b.note } }); changed() }}><p className="muted small">For money a client paid on this invoice and gets back. For goods that come back, use Return at the till.</p></PaymentDialog>}
       {open === 'help' && <HelpBox title="Invoices" onClose={() => setOpen(null)}>
         <p>Every sale paid <b>On credit</b> at the till is here until it is paid, and afterwards too.</p><p><b>Payment</b> records money that came in. “Distribute this payment” pays the oldest invoices of that client first.</p>
-        <p><b>Select</b>: tick the box in front of a line, then print the ticked invoices or a statement for each of those clients.</p><p><b>Penalty</b> adds a late charge. The rate and the days of grace are in Admin, Settings. A payment goes to the late charge first.</p>
-        <p><b>Delete</b> takes an invoice off the list, or all ticked ones. The goods go back into stock and the client no longer owes the money. If something was paid on it, refund that first. <b>Select</b>, “Show only deleted” lists them.</p></HelpBox>}
+        <p><b>Select</b>: yellow rows are selected. {SELECTING} Then print those invoices, or a statement for each of those clients.</p><p><b>Penalty</b> adds a late charge. The rate and the days of grace are in Admin, Settings. A payment goes to the late charge first.</p>
+        <p><b>Delete</b> takes the selected invoices off the list. The goods go back into stock and the client no longer owes the money. If something was paid on it, refund that first. <b>Select</b>, “Show only deleted” lists them.</p></HelpBox>}
       {paper}
     </RecordWindow>
   )
@@ -163,24 +163,19 @@ function Penalty({ x, onClose, onDone }: { x: Full; onClose: () => void; onDone:
   )
 }
 
-/** Deletes the marked invoice, or the ticked ones. With both, it asks which. */
+/** Deletes the selected invoices. Without a selection it is the marked one. */
 function DeleteDialog({ here, storeId, ticks, onClose, onDone }: { here: Row; storeId: string; ticks: boolean; onClose: () => void; onDone: () => void }) {
   const { data, error } = useApi<{ total: number; rows: Row[] }>(ticks ? '/invoices' + query({ show: 'flagged', storeId, take: 100 }) : null)
-  const [choice, setChoice] = useState<'one' | 'ticked' | null>(null)
   const [reason, setReason] = useState('')
   const say = useToast()
   if (ticks && !data) return <Modal title="Delete" width={480} onClose={onClose}>{error ? <Notice kind="bad">{error}</Notice> : <div className="loading" />}</Modal>
-  const ticked = data?.rows ?? []
-  const both = ticked.length > 0 && !(ticked.length === 1 && ticked[0].id === here.id)
-  const use = both ? choice ?? 'ticked' : 'one'
-  const rows = use === 'ticked' ? ticked : [here]
+  const rows = data?.rows.length ? data.rows : [here]
   const what = rows.length === 1 ? `invoice ${rows[0].receiptNo}` : plural(rows.length, 'invoice')
   return (
     <FormModal title={`Delete ${what}?`} action={rows.length === 1 ? 'Delete invoice' : `Delete ${plural(rows.length, 'invoice')}`} look="danger" width={480} disabled={!reason.trim()} onClose={onClose}
       save={async () => { await api('/invoices/delete', { body: { ids: rows.map((r) => r.id), reason } }); say(rows.length === 1 ? `${rows[0].receiptNo} deleted` : `${plural(rows.length, 'invoice')} deleted`); onDone() }}>
-      {both && <Seg label="Which" value={use} onChange={setChoice} options={[['ticked', ticked.length === 1 ? 'The ticked one' : `The ${count(ticked.length)} ticked`], ['one', `Only ${here.receiptNo}`]]} />}
       <ul className="doomed">{rows.map((r) => <li key={r.id}><b>{r.receiptNo}</b><span>{[r.customer?.firstName, r.customer?.lastName].filter(Boolean).join(' ') || r.customer?.company}</span><span className="num">{rs(r.total)}</span></li>)}</ul>
-      {use === 'ticked' && data!.total > 100 && <Notice kind="warn">These are the first 100 of {count(data!.total)}. Delete the rest after them.</Notice>}
+      {data && data.total > 100 && <Notice kind="warn">These are the first 100 of {count(data.total)}. Delete the rest after them.</Notice>}
       <p>The goods go back into stock and the client no longer owes the money. This cannot be undone.</p>
       <Field label="Reason"><input data-first="" maxLength={120} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
     </FormModal>

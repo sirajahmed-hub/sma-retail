@@ -8,10 +8,6 @@ export type AppState = { setupNeeded: boolean; business: string; demo: boolean; 
 
 type Session = {
   me: Me; business: string; demo: boolean; stores: StoreRef[]
-  /** The till this browser was set up as, if it was. */
-  till: AppState['till']
-  /** How many tills this browser may open. */
-  tills: number
   /** The store being looked at, or '' for all of them. */
   store: string; setStore: (id: string) => void
   can: (...any: string[]) => boolean; reload: () => Promise<void>; signOut: () => Promise<void>
@@ -30,7 +26,7 @@ export function SessionProvider({ state, reload, signOut, children }: { state: A
   const zone = chosen?.timeZone ?? 'UTC'
   return (
     <Context.Provider value={{
-      me, business: state.business, demo: state.demo, till: state.till, tills: state.tills, stores: me.stores, store: me.stores.length === 1 ? me.stores[0].id : store, reload, signOut, zone, today: dateIn(zone), taxInside: chosen?.pricesIncludeTax ?? true,
+      me, business: state.business, demo: state.demo, stores: me.stores, store: me.stores.length === 1 ? me.stores[0].id : store, reload, signOut, zone, today: dateIn(zone), taxInside: chosen?.pricesIncludeTax ?? true,
       setStore: (id) => { localStorage.setItem('sma-store', id); set(id) }, can: (...any) => any.some((p) => me.perms.includes(p)),
     }}>{children}</Context.Provider>
   )

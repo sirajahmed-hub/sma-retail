@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ChevronUp, Copy, FileUp, Nfc, PackageMinus, PackagePlus, PackageSearch, Plus, Printer, RotateCcw, Tags, Trash2 } from 'lucide-react'
+import { ChevronUp, Copy, FileUp, Nfc, PackageMinus, PackagePlus, PackageSearch, Plus, Printer, RotateCcw, Trash2 } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { useLiveApi } from '../lib/live'
 import { Barcode } from '../lib/barcode'
@@ -8,17 +8,19 @@ import { count, dateTime, day, money, percent, plural, qty, rs } from '../lib/fo
 import type { GridCol } from '../lib/grid'
 import type { Mark } from '../lib/levels'
 import { useSearchParams } from '../lib/nav'
-import { Btn, Check, Confirm, Empty, Field, FormModal, IntBox, ItemPicker, itemName, MoneyBox, Notice, PAGE, Pager, PercentBox, QtyBox, Table, Tag, usePrint, useToast, useTry } from '../lib/ui'
+import { ticksSaved } from '../lib/pick'
+import { Btn, Check, Empty, Field, FormModal, IntBox, ItemPicker, itemName, MoneyBox, Notice, PAGE, Pager, PercentBox, QtyBox, Table, Tag, usePrint, useToast, useTry } from '../lib/ui'
 import { CategorySelect, type Category } from './category'
 import { CheckStock, Thumb } from './CheckStock'
 import { ImportItems } from './ImportItems'
 import { cloneOf, itemBody, itemProblem, marginOf, newSize, priceFor, toForm, typeOf, type ItemForm, type Linked, type SavedItem, type SizeForm } from './item'
 import { LabelDialog, PriceDialog, type LabelItem } from './labels'
+import { leftText, useLeaving } from './Leaving'
 import { KitBox, NewItem, rateName, useTaxInside, type Rate } from './NewItem'
 import { PiecesDone } from './Pieces'
 import { useSession, StoreField, useOneStore } from './session'
 import { AddStock, flagTag, markTag, moveName, statusTag } from './Stock'
-import { allRows, Browse, CloseTool, commonTools, HelpBox, ListSheet, RecordWindow, SaveBar, saveCsv, useRecord, useSheet, type Flagged, type Sheet } from './window'
+import { SELECTING, allRows, Browse, CloseTool, commonTools, DeleteRows, HelpBox, ListSheet, RecordWindow, SaveBar, saveCsv, useRecord, useSheet, type Flagged, type Sheet } from './window'
 
 // The INVENTORY window: Browse, Detail, Sales, Pricing, Ordering, Notes, Matrix, Kit and Special, as Retail Plus has them,
 // and one tab it never had: EPC, with every single piece.
@@ -60,7 +62,7 @@ export default function Inventory() {
   const [params] = useSearchParams()
   const may = can('products'), seesCost = can('cost')
   const sheet = useMemo<Sheet<Row>>(() => ({ path: '/inventory', kind: 'items', cols: cols(zone, seesCost, taxInside), sort: 'name', mayFlag: can('products', 'stock', 'purchasing'), name: ['item', 'items'], front: { sku: ['code'] }, extra: { storeId: store || undefined }, shape: withFigures as never,
-    by: [['', 'Anything'], ['sku', 'SKU'], ['barcode', 'Barcode'], ['name', 'Descrip'], ['dept', 'Dept'], ['supplier', 'Supplier'], ['epc', 'EPC']], show: [['', 'All items'], ['flagged', 'Only ticked'], ['low', 'Only running low'], ['out', 'Only out of stock'], ['high', 'Only high'], ['off', 'Only deleted']] }), [zone, seesCost, store, taxInside]) // eslint-disable-line
+    by: [['', 'Anything'], ['sku', 'SKU'], ['barcode', 'Barcode'], ['name', 'Descrip'], ['dept', 'Dept'], ['supplier', 'Supplier'], ['epc', 'EPC']], show: [['', 'All items'], ['flagged', 'Only selected'], ['low', 'Only running low'], ['out', 'Only out of stock'], ['high', 'Only high'], ['off', 'Only deleted']] }), [zone, seesCost, store, taxInside]) // eslint-disable-line
   const [tab, setTab] = useState<Tab>(() => (TABS.some(([k]) => k === params.get('tab')) ? (params.get('tab') as Tab) : 'browse'))
   const s = useSheet<Row>(sheet, { q: params.get('q') ?? '', by: params.get('by') ?? '', show: params.get('show') ?? '' }, tab === 'browse')
   const [open, setOpen] = useState<Open>(params.get('add') === 'item' && may ? 'new' : params.get('check') ? 'check' : null)
@@ -79,7 +81,7 @@ export default function Inventory() {
   useEffect(() => { if (!rec.dirty && here) setVid(here.id) }, [here?.id]) // eslint-disable-line
   const go = (i: number) => { if (rec.dirty) say('Save or undo the changes first.', true); else s.setAt(i) }
   const common = commonTools(s, { locked: rec.dirty, onFind: () => { setTab('browse'); setTimeout(() => document.querySelector<HTMLInputElement>('.look-for input')?.focus()) }, onHelp: () => setOpen('help') })
-  if (may) common.flags.menu!.push(['Change the prices of ticked items…', () => void run(async () => { const rows = await allRows<Row>('/inventory?show=flagged'); if (!rows.length) throw new Error('Tick some items first, with the box in front of each line in Browse.'); setFlagged(rows.map((r) => r.id)); setOpen('prices') })])
+  if (may) common.flags.menu!.push(['Change the prices of the selected items…', () => void run(async () => { const rows = await allRows<Row>('/inventory?show=flagged'); if (!rows.length && !here) throw new Error('Select some items first.'); setFlagged(rows.length ? rows.map((r) => r.id) : [here!.id]); setOpen('prices') })])
   const f = rec.now, v = f?.variants.find((x) => x.id === vid || x.key === vid) ?? f?.variants[0]
   const problem = f ? itemProblem(f) : ''
   const save = async () => {
@@ -93,7 +95,7 @@ export default function Inventory() {
     const rows = await allRows<Row>('/inventory' + query({ show: 'flagged', storeId: store }), 500)
     const list = rows.length ? rows : here ? [here] : []
     setByFlag(rows.length > 0)
-    setLabels(list.map((r) => ({ id: r.id, name: r.name, label: r.label, sku: r.sku, barcode: r.barcode, price: r.price, epcs: r.epcs, n: can('stock') ? Math.min(500, Math.max(1, Math.floor(r.onHand / 1000))) : 1 })))
+    setLabels(list.map((r) => ({ id: r.id, name: r.name, label: r.label, sku: r.sku, barcode: r.barcode, price: r.price, epcs: r.epcs, stock: Math.min(500, Math.max(0, Math.floor(r.onHand / 1000))), n: 1 })))
   })
   const list = (kind: 'stock' | 'price' | 'order') => run(async () => {
     const rows = await allRows<Row>(kind === 'order' ? '/inventory' + query({ show: 'low', storeId: store, sort: 'supplier' }) : s.path)
@@ -114,11 +116,10 @@ export default function Inventory() {
     <RecordWindow title="INVENTORY" sub={tab !== 'browse' && f && v && `${f.name}${v.label && `, ${v.label}`} (${v.sku})`} tabs={TABS.map(([k, t]) => [k, t, k !== 'browse' && !here])} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go }} tools={[
       CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
       { text: 'Check stock', icon: <PackageSearch size={19} />, act: () => setOpen('check'), title: 'Scan a SKU, a barcode or an EPC to see how many are left' },
-      { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Inventory list', () => void list('stock')], ['Price list', () => void list('price')], ['Items to reorder', () => void list('order')], ['Save the list as a file (CSV)', () => void csv()]] },
-      { text: 'Labels', icon: <Tags size={19} />, off: !here, act: () => void label(), title: 'Labels for the ticked items, or for this one' },
+      { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Barcode labels', () => void label()], ['Inventory list', () => void list('stock')], ['Price list', () => void list('price')], ['Items to reorder', () => void list('order')], ['Save the list as a file (CSV)', () => void csv()]] },
       common.flags, common.find, common.sort, common.split,
       may && { text: 'New', icon: <Plus size={19} />, act: () => setOpen('new'), title: 'New item' }, may && { text: 'Clone', icon: <Copy size={18} />, off: !here || rec.dirty, act: () => void clone(), title: 'A new item that starts as a copy of this one' }, may && { text: 'Import', icon: <FileUp size={19} />, act: () => setOpen('import'), title: 'Enter many items at once from a CSV file, with their pictures' },
-      may && { text: here && !here.active ? 'Put back' : 'Del', icon: here && !here.active ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: !here || rec.dirty, act: () => setOpen('del') },
+      may && { text: here && !here.active ? 'Put back' : 'Del', icon: here && !here.active ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: !here || rec.dirty, act: () => void ticksSaved().then(() => setOpen('del')), title: here && !here.active ? 'Put back the selected items' : 'Delete the selected items' },
       common.top, common.bott, common.help]}>
       {tab === 'browse' ? <Browse s={{ ...s, setAt: go }} off={(r) => !r.active} onOpen={() => here && setTab('detail')} empty={s.find.q ? `Nothing matches “${s.find.q}”.` : s.show ? 'Nothing to show here.' : 'No items yet. Press New to add the first one.'}
         top={levels && <div className="row wrap no-print"><span className="label">Stock level</span><div className="seg levels" role="group" aria-label="Stock level">{([['', 'All items', null, ''], ['low', 'Low', levels.low, 'warn'], ['out', 'Out of stock', levels.out, 'bad'], ['high', 'High', levels.high, 'info']] as const).map(([k, text, n, kind]) => <button key={k} type="button" aria-pressed={s.show === k} onClick={() => s.setShow(k)}>{text}{n !== null && <Tag kind={n ? kind : ''}>{count(n)}</Tag>}</button>)}</div></div>}
@@ -131,8 +132,10 @@ export default function Inventory() {
           <SaveBar dirty={rec.dirty} busy={rec.busy} error={f ? rec.error : ''} onSave={() => void save()} onUndo={rec.undo} /></div>}
 
       {(open === 'new' || (open === 'clone' && copy)) && <NewItem first={open === 'clone' ? copy : undefined} onClose={() => { setOpen(null); s.reload() }} onSaved={(name) => { setTab('browse'); s.setShow(''); s.look({ q: name, by: 'name' }) }} />}
-      {open === 'del' && here && <Confirm title={here.active ? `Delete ${itemName(here)}?` : `Put ${itemName(here)} back?`} action={here.active ? 'Delete' : 'Put back'} look={here.active ? 'danger' : 'primary'} onClose={() => setOpen(null)} onYes={async () => { await api(`/inventory/${here.id}/active`, { body: { active: !here.active } }); changed() }}>
-        <p>{here.active ? 'It leaves the lists and the tills. What was sold stays on record, and you can put it back: press Select, then “Show only deleted”.' : 'It can be sold again, with everything as it was.'}</p>{here.active && here.onHand > 0 && <Notice kind="warn">There are still {qty(here.onHand)} in stock.</Notice>}</Confirm>}
+      {open === 'del' && here && <DeleteRows here={here} path={tab === 'browse' ? '/inventory?sort=name' : null} to="/inventory/active" what={['item', 'items']} name={itemName} cells={(r) => [r.sku, r.kind === 'standard' ? `${qty(r.onHand)} in stock` : '']}
+        left={async (rows) => (await api<{ variantId: string; store: string; onHand: number }[]>('/inventory/left', { body: { ids: rows.map((r) => r.id) } })).map((l) => `${itemName(rows.find((r) => r.id === l.variantId)!)}: ${qty(l.onHand)} in ${l.store}`)}
+        about={(gone, one) => (gone ? `${one ? 'It' : 'They'} can be sold again. The stock was taken out when ${one ? 'it was' : 'they were'} deleted, so add it again.` : `${one ? 'It leaves' : 'They leave'} the lists and the tills. What was sold stays on record. To bring ${one ? 'it' : 'them'} back, press Select, then “Show only deleted”, or upload a list with ${one ? 'it' : 'them'} in it.`)}
+        onClose={() => setOpen(null)} onDone={() => { setTab('browse'); changed() }} />}
       {open === 'reduce' && ctx && <ReduceStock c={ctx} onClose={() => setOpen(null)} />}
       {open === 'stock' && ctx && <AddStock first={{ id: ctx.v.id!, name: ctx.f.name, label: ctx.v.label, sku: ctx.v.sku, barcode: ctx.v.barcode, price: ctx.v.price ?? 0, cost: ctx.v.cost, unit: ctx.f.unit, onHand: here?.id === ctx.v.id ? here!.onHand : 0, trackExpiry: ctx.f.trackExpiry, trackRfid: ctx.f.trackRfid, serialized: ctx.f.serialized, soldByWeight: ctx.f.soldByWeight, reorderQty: 0 }} onClose={() => { setOpen(null); changed() }} />}
       {open === 'check' && <CheckStock onClose={() => setOpen(null)} />}
@@ -141,7 +144,7 @@ export default function Inventory() {
       {labels && <LabelDialog items={labels} flagged={byFlag} onClose={() => setLabels(null)} />}
       {open === 'help' && <HelpBox title="Inventory" onClose={() => setOpen(null)}>
         <p>Every item has three codes. The <b>SKU</b> is the shop's own code for it, the <b>barcode</b> is what the scanner reads, and each single piece has its own <b>EPC</b> for the RFID reader.</p><p><b>Check stock</b>: scan or type any of the three, and see how many were added, sold and are left.</p>
-        <p><b>Browse</b> lists every item. Click a heading to sort by it. Type in <b>Look For</b> and choose with <b>Find By</b> what to look in: SKU, barcode, description, dept, supplier or EPC. Enter or a double-click opens the item. The <b>Level</b> column says when an item is low, critical, out of stock or high, and OK when there is enough. The buttons above the list show only those. An admin sets those limits in Admin, Settings.</p><p><b>Select</b>: tick the box in front of a line. Labels, and the price change in the Select menu, work on all ticked items together.</p>
+        <p><b>Browse</b> lists every item. Click a heading to sort by it. Type in <b>Look For</b> and choose with <b>Find By</b> what to look in: SKU, barcode, description, dept, supplier or EPC. Enter or a double-click opens the item. The <b>Level</b> column says when an item is low, critical, out of stock or high, and OK when there is enough. The buttons above the list show only those. An admin sets those limits in Admin, Settings.</p><p><b>Select</b>: yellow rows are selected. {SELECTING} Del, the barcode labels in the Print menu, and the price change in the Select menu work on all selected items together.</p>
         <p><b>New</b> opens New Item Entry. <b>Clone</b> starts a new item as a copy of this one. <b>Import</b> enters a whole list from Excel, with the pictures. <b>Del</b> takes an item off the lists, but nothing that was sold is lost.</p><p>The <b>EPC</b> tab lists every single piece with its own EPC for the RFID reader.</p><p>Keys: arrows and Page Up/Down move, Enter opens, F2 goes to Look For.</p></HelpBox>}
       {paper}
     </RecordWindow>
@@ -174,12 +177,14 @@ function ReduceStock({ c, onClose }: { c: Ctx; onClose: () => void }) {
   const [reason, setReason] = useState('Damaged')
   const say = useToast()
   const there = figures?.stores.find((s) => s.id === storeId)?.onHand ?? 0, left = there - (n ?? 0)
+  const gone = useLeaving(storeId, c.v.id!, left < 0 ? 0 : n ?? 0, there)
   return (
-    <FormModal title="Reduce stock" action="Reduce stock" width={440} onClose={onClose} disabled={!figures || !n || left < 0 || !reason.trim()} save={async () => { await api('/stock/adjust', { body: { storeId, variantId: c.v.id, qty: -n!, reason } }); say(`${qty(n!)} taken out. ${qty(left)} left.`); c.changed() }}>
+    <FormModal title="Reduce stock" action="Reduce stock" width={560} onClose={onClose} disabled={!figures || !n || left < 0 || !reason.trim() || !gone.ready} save={async () => { const r = await api<{ free: number }>('/stock/adjust', { body: { storeId, variantId: c.v.id, qty: -n!, reason, epcs: gone.epcs } }); say(`${qty(n!)} taken out. ${qty(left)} left.${leftText(r.free)}`); c.changed() }}>
       <p><b>{c.f.name}{c.v.label && `, ${c.v.label}`}</b></p>
       <StoreField value={storeId} onChange={setStoreId} />
       <Field label={`How many to take out (${c.f.unit})`} help={!figures ? '' : left < 0 ? undefined : `${qty(there)} in stock${n ? `, ${qty(left)} after this` : ''}.`}><QtyBox autoFocus data-first value={n} onChange={setN} /></Field>
       {left < 0 && <Notice kind="bad">There are only {qty(there)} in this store.</Notice>}
+      {gone.box}
       <Field label="Reason" help="Kept on record with your name."><input list="reduce-reasons" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field><datalist id="reduce-reasons">{['Damaged', 'Expired', 'Lost or stolen', 'Used in the shop', 'Entered wrongly before'].map((r) => <option key={r} value={r} />)}</datalist>
     </FormModal>
   )
@@ -213,7 +218,7 @@ function Detail({ f, v, saved, put, putV, may, seesCost, categories, onStock, on
         <div className="figures two">{goods && <InStock x={figures} />}<Figure label="Regular Price">{v.price === null ? '…' : rs(v.price)}</Figure></div>
         {goods && can('stock') && v.id && <div className="row wrap"><a role="button" tabIndex={0} className="btn" onClick={onStock} onKeyDown={(e) => e.key === 'Enter' && onStock()}><PackagePlus size={18} />Add stock</a><a role="button" tabIndex={0} className="btn" onClick={onReduce} onKeyDown={(e) => e.key === 'Enter' && onReduce()}><PackageMinus size={18} />Reduce stock</a></div>}
         <div className="grid2 tight"><Field label="Regular Price"><MoneyBox value={v.price} onChange={(price) => putV({ price })} /></Field>{seesCost && f.kind !== 'bundle' && <Field label="Cost Each"><MoneyBox value={v.cost} onChange={(cost) => putV({ cost })} /></Field>}{seesCost && <Field label="Gross Margin"><input disabled className={margin !== null && margin < 0 ? 'short' : ''} value={margin === null ? '' : percent(margin)} /></Field>}{seesCost && goods && <Field label="Average Cost"><input disabled value={figures?.avgCost ? money(figures.avgCost) : ''} /></Field>}</div>
-        <Group title="Photo"><PhotoBox value={f.picture} what={f.name} onChange={may ? (picture) => put({ picture }) : undefined} /></Group>
+        <Group title="Photo"><PhotoBox thumb value={f.picture} what={f.name} onChange={may ? (picture) => put({ picture }) : undefined} /></Group>
         <div className="label-preview"><Barcode value={v.barcode || v.sku} height={44} /><span className="mono">{v.barcode || v.sku}</span></div>
         <div className="stack tight">{goods && <><Check checked={f.trackRfid || f.serialized} disabled={f.soldByWeight || f.serialized} onChange={(trackRfid) => put({ trackRfid })}>Each piece has an EPC (RFID)</Check><Check checked={f.serialized} disabled={f.soldByWeight} onChange={(serialized) => put({ serialized })}>Each piece has a serial number</Check><Check checked={f.trackExpiry} onChange={(trackExpiry) => put({ trackExpiry })}>Has an expiry date</Check>
           <Check checked={f.soldByWeight} onChange={(soldByWeight) => put({ soldByWeight, ...(soldByWeight ? { trackRfid: false, serialized: false } : {}) })}>Sold by weight or length</Check></>}<Check checked={v.active} onChange={(active) => { putV({ active }); if (active) put({ active }) }}>On sale</Check></div>
@@ -353,7 +358,7 @@ function Epcs({ f, v, changed }: Ctx) {
   const give = (storeId: string) => run(async () => { const r = await api<{ epcs: string[] }>('/rfid/give', { body: { variantId: v.id, storeId } }); setGiven(r.epcs); reload(); again(); changed() })
   return (
     <div className="stack">
-      {mine.map((l) => { const without = Math.floor(l.onHand / 1000) - l.epcs; return <div key={l.storeId} className="card pad row wrap"><span className="grow"><b>{l.store}</b>: {qty(l.onHand)} in stock, {plural(l.epcs, 'EPC')}</span>{without > 0 ? <><span className="short">{plural(without, 'piece')} without an EPC</span><Btn look="primary" icon={<Nfc size={17} />} onClick={() => give(l.storeId)}>Give {without === 1 ? 'it an EPC' : `${count(without)} EPCs`}</Btn></> : l.epcs > 0 && <Tag kind="good">Every piece has an EPC</Tag>}</div> })}
+      {mine.map((l) => { const without = Math.floor(l.onHand / 1000) - l.epcs; return <div key={l.storeId} className="card pad row wrap"><span className="grow"><b>{l.store}</b>: {qty(l.onHand)} in stock, {plural(l.epcs, 'EPC')}</span>{without > 0 ? <><span className="short">{plural(without, 'piece')} without an EPC</span><Btn look="primary" icon={<Nfc size={17} />} onClick={() => give(l.storeId)}>Give {without === 1 ? 'it an EPC' : `${count(without)} EPCs`}</Btn></> : without < 0 ? <span className="short">{plural(-without, 'EPC')} more than there are pieces</span> : l.epcs > 0 && <Tag kind="good">Every piece has an EPC</Tag>}</div> })}
       <section className="card"><Table rows={data?.rows} loading={loading} error={error} rowKey={(t) => t.epc} empty="No EPCs yet." cols={[{ head: 'No.', n: true, width: 60, cell: (t) => count(page * PAGE + (data?.rows.indexOf(t) ?? 0) + 1) }, { head: 'EPC', cell: (t) => <span className="mono">{t.epc}</span> }, ...(f.serialized ? [{ head: 'Serial number', cell: (t: Piece) => t.serial }] : []), ...(stores.length > 1 && !store ? [{ head: 'Store', cell: (t: Piece) => stores.find((x) => x.id === t.storeId)?.name }] : []),
         { head: 'Expires', cell: (t) => t.expires && day(t.expires) }, { head: 'Last read by a reader', cell: (t) => (t.lastSeenAt ? dateTime(t.lastSeenAt, zone) : t.made ? <span className="muted">Not yet. Write it onto a tag.</span> : '') }, { head: 'Flag', cell: (t) => <>{flagTag(t.flag) || statusTag(t.status)} {t.receipt}</> }]} />
         {data && <Pager page={page} total={data.total} what={['EPC', 'EPCs']} onPage={setPage} />}</section>

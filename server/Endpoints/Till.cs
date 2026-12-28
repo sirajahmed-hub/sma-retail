@@ -16,6 +16,9 @@ public record EpcsBody(string[] Epcs);
 
 public static class TillEndpoints
 {
+    /// <summary>A store as tills and receipts show it.</summary>
+    public static object Shown(Store s) => new { s.Id, s.Code, s.Name, s.Address, s.Address2, s.City, s.State, s.Zip, s.Country, s.Phone, s.Fax, s.TaxNumber, s.TimeZone, s.Currency, s.PricesIncludeTax, s.CashRounding, s.ReceiptFooter };
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static void Map(RouteGroupBuilder api)
@@ -91,7 +94,7 @@ public static class TillEndpoints
             var shift = await db.Shifts.AsNoTracking().Where(s => s.TillId == t.Id && s.ClosedAt == null).Select(s => new { s.Id, s.OpenedAt, s.OpeningCash, s.OpenedBy }).FirstOrDefaultAsync();
             var catalogPart = catalog == cv ? null : new
             {
-                Store = new { store.Id, store.Code, store.Name, store.Address, store.Address2, store.City, store.State, store.Zip, store.Country, store.Phone, store.Fax, store.TaxNumber, store.TimeZone, store.Currency, store.PricesIncludeTax, store.CashRounding, store.ReceiptFooter },
+                Store = Shown(store),
                 Categories = await db.Categories.AsNoTracking().OrderBy(c => c.Name).ToListAsync(),
                 TaxRates = await db.TaxRates.AsNoTracking().Where(r => r.Active).Select(r => new { r.Id, r.Name, r.RateBp, r.Number }).ToListAsync(),
                 Products = await db.Products.AsNoTracking().Where(p => p.Active).OrderBy(p => p.Name).Select(p => new
@@ -189,7 +192,7 @@ public static class TillEndpoints
             else query = query.Where(s => s.ReceiptNo == q || s.ReceiptNo.EndsWith("-" + q) || db.Customers.Any(c => c.Id == s.CustomerId && (c.Phone == q || c.Mobile == q)));
             var rows = await query.OrderByDescending(s => s.SoldAt).ThenBy(s => s.Id).Take(30).Select(s => new
             {
-                s.Id, s.ReceiptNo, s.Kind, s.SoldAt, s.Total, s.Rounding, s.Voided, s.TillId, s.ShiftId, s.Gross, s.Discount, s.Tax, s.ShipTo, s.BillTo, s.Note,
+                s.Id, s.ReceiptNo, s.Kind, s.SoldAt, s.Total, s.Rounding, s.Voided, s.TillId, s.ShiftId, s.Gross, s.Discount, s.Tax, s.ShipTo, s.BillTo, s.Note, Till = db.Tills.Where(x => x.Id == s.TillId).Select(x => x.Name).FirstOrDefault(),
                 Customer = db.Customers.Where(c => c.Id == s.CustomerId).Select(c => c.Name).FirstOrDefault(),
                 Cashier = db.Users.Where(u => u.Id == s.UserId).Select(u => u.FullName).FirstOrDefault(),
                 Lines = s.Lines.OrderBy(l => l.LineNo).Select(l => new { l.Id, l.VariantId, l.Description, l.Qty, l.UnitPrice, l.Discount, l.DiscountName, l.TaxBp, l.Tax, l.Total, l.Returned, l.Epcs, l.Serials }).ToList(),
@@ -201,7 +204,7 @@ public static class TillEndpoints
             var epcs = await rfid.OnReceipts(rows.SelectMany(s => s.Lines.Select(l => new ReceiptLine(l.Id, s.Id, l.VariantId, l.Qty, l.Returned, l.Epcs))));
             return rows.Select(s => new
             {
-                s.Id, s.ReceiptNo, s.Kind, s.SoldAt, s.Total, s.Rounding, s.Voided, s.TillId, s.ShiftId, s.Gross, s.Discount, s.Tax, s.ShipTo, s.BillTo, s.Note, s.Customer, s.Cashier, s.Payments,
+                s.Id, s.ReceiptNo, s.Kind, s.SoldAt, s.Total, s.Rounding, s.Voided, s.TillId, s.ShiftId, s.Gross, s.Discount, s.Tax, s.ShipTo, s.BillTo, s.Note, s.Till, s.Customer, s.Cashier, s.Payments,
                 Lines = s.Lines.Select(l => new { l.Id, l.VariantId, l.Description, l.Qty, l.UnitPrice, l.Discount, l.DiscountName, l.TaxBp, l.Tax, l.Total, l.Returned, Epcs = epcs[l.Id], l.Serials, Guessed = guessed[(s.Id, l.VariantId)] }),
             });
         }).TillStaff();
@@ -227,8 +230,8 @@ public static class TillEndpoints
             };
         }).TillStaff();
 
-        // For the Photo button in Find Item. Photos are big, so a till asks for one at a time.
-        till.MapGet("/photo/{id:guid}", async (Guid id, Db db) => new { Data = await db.Photos.Where(p => p.OwnerId == id && db.Products.Any(x => x.Id == id)).Select(p => p.Data).FirstOrDefaultAsync() ?? "" }).TillStaff();
+        // For the Photo button in Find Item. A till asks for one at a time, not for all of them.
+        till.MapGet("/photo/{id:guid}", async (Guid id, Db db) => new { Data = Photo.Address(await db.Photos.Where(p => p.OwnerId == id && db.Products.Any(x => x.Id == id)).Select(p => p.Data).FirstOrDefaultAsync()) }).TillStaff();
 
         till.MapGet("/orders", async (Db db, Current me) => await CustomerOrderEndpoints.List(db, me.Till!.StoreId, "open", null, 200)).TillStaff();
         till.MapPost("/orders", async (CustomerOrderBody b, Db db, Current me, Numbers numbers, TimeProvider clock, Audit audit) => await CustomerOrderEndpoints.Add(b, me.Till!.StoreId, db, me, numbers, clock, audit)).TillStaff();

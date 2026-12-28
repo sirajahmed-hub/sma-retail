@@ -42,7 +42,7 @@ public static class MoneyEndpoints
             {
                 c.Id, c.Number, c.Name, c.FirstName, c.LastName, c.Title, c.Company, c.Address1, c.Address2, c.City, c.State, c.Zip, c.Country, c.Phone, c.Ext, c.Fax, c.Mobile, c.Email, c.Website,
                 c.ClientType, c.Birthday, c.LastPurchase, c.LastMailing, c.Flagged, c.ExemptTax1, c.ExemptTax2, c.PriceLevel, c.DiscountBp, c.AccountNo, c.CreditLimit, c.Balance, c.Points, c.Expiry, c.ShipTo, c.Notes, c.Active,
-                Picture = await db.Photos.Where(p => p.OwnerId == id).Select(p => p.Data).FirstOrDefaultAsync() ?? "",
+                Picture = Photo.Address(await db.Photos.Where(p => p.OwnerId == id).Select(p => p.Data).FirstOrDefaultAsync()),
                 Entries = await db.CustomerEntries.AsNoTracking().Where(e => e.CustomerId == id).OrderByDescending(e => e.At).Take(100).Select(e => new { e.Id, e.At, e.Kind, e.Amount, e.Points, e.Note }).ToListAsync(),
                 Sales = sales,
             };
@@ -129,7 +129,8 @@ public static class MoneyEndpoints
         {
             var store = me.StoreFilter(storeId);
             q = (q ?? "").Trim().ToUpperInvariant();
-            var query = db.Sales.AsNoTracking().Where(s => s.BusinessDate >= from && s.BusinessDate <= to && (store == null || s.StoreId == store) && (q == "" || s.ReceiptNo.Contains(q))
+            // A whole receipt number, as the barcode on a receipt gives it, is found whatever its date.
+            var query = db.Sales.AsNoTracking().Where(s => ((s.BusinessDate >= from && s.BusinessDate <= to) || (q != "" && s.ReceiptNo == q)) && (store == null || s.StoreId == store) && (q == "" || s.ReceiptNo.Contains(q))
                 && (show == null || show == "" || (show == "flagged" && s.Flags != "" && s.ReviewedAt == null) || (show == "voided" && s.Voided) || (show == "returns" && s.Kind == "return") || (show == "offline" && s.MadeOffline)));
             return new
             {
@@ -159,6 +160,25 @@ public static class MoneyEndpoints
                 Returns = await db.Sales.Where(o => o.OriginalSaleId == s.Id).Select(o => new { o.Id, o.ReceiptNo, o.Total }).ToListAsync(),
                 Lines = s.Lines.OrderBy(l => l.LineNo).Select(l => new { l.Id, l.Description, l.Qty, l.UnitPrice, l.Discount, l.DiscountName, l.TaxBp, l.Tax, l.Total, Cost = cost ? l.Cost : (long?)null, l.Returned, Epcs = epcs[l.Id], l.Serials }),
                 Payments = s.Payments.Select(p => new { p.Method, p.Amount, p.Reference }),
+            };
+        }).Needs(Perm.Reports, Perm.Review);
+
+        // The receipt once more, in the shape the till prints it from.
+        sales.MapGet("/{id:guid}/receipt", async (Guid id, Db db, Current me) =>
+        {
+            var s = await db.Sales.AsNoTracking().Include(s => s.Lines).Include(s => s.Payments).AsSplitQuery().FirstOrDefaultAsync(s => s.Id == id) ?? throw Refuse.NotFound("That sale");
+            me.NeedStore(s.StoreId);
+            return new
+            {
+                Store = TillEndpoints.Shown(await db.Stores.AsNoTracking().FirstAsync(x => x.Id == s.StoreId)),
+                Sale = new
+                {
+                    s.Id, s.ReceiptNo, s.Kind, s.SoldAt, s.Gross, s.Discount, s.Tax, s.Total, s.Rounding, s.Voided, s.BillTo, s.ShipTo, s.Note,
+                    Till = await db.Tills.Where(t => t.Id == s.TillId).Select(t => t.Name).FirstAsync(), Cashier = await db.Users.Where(u => u.Id == s.UserId).Select(u => u.FullName).FirstAsync(),
+                    Customer = await db.Customers.Where(c => c.Id == s.CustomerId).Select(c => c.Name).FirstOrDefaultAsync(),
+                    Lines = s.Lines.OrderBy(l => l.LineNo).Select(l => new { l.Id, l.Description, l.Qty, l.UnitPrice, l.Discount, l.DiscountName, l.TaxBp, l.Tax, l.Total, l.Serials }),
+                    Payments = s.Payments.Select(p => new { p.Method, p.Card, p.Amount, p.Reference }),
+                },
             };
         }).Needs(Perm.Reports, Perm.Review);
 

@@ -10,7 +10,6 @@ namespace SmaRetail.Endpoints;
 public record ReadsBody(ReadIn[] Reads);
 public record LinkBody(Guid VariantId, Guid StoreId, string[] Epcs, bool AddStock = false, DateOnly? Expires = null, string? BatchNo = null);
 public record LookBody(string[] Epcs, Guid? VariantId = null);
-public record RangeBody(int Power, int? Antenna = null);
 public record ShelfBody(Guid? StoreId);
 public record GiveBody(Guid VariantId, Guid StoreId);
 public record RetagBody(string Epc, string To);
@@ -111,7 +110,7 @@ public static class RfidEndpoints
                 var seen = t is null || me.SeesStore(t.StoreId);
                 return new
                 {
-                    Epc = epc, Known = t is not null, VariantId = v?.Id, Sku = v?.Sku, Name = v?.Product!.Name, Label = v?.Label ?? "", Barcode = gtin?.TrimStart('0'),
+                    Epc = epc, Known = t is not null, Free = t is null or { Status: "retired" }, VariantId = v?.Id, Sku = v?.Sku, Name = v?.Product!.Name, Label = v?.Label ?? "", Barcode = gtin?.TrimStart('0'),
                     Status = seen ? t?.Status : null, Flag = seen ? t?.Flag : null, Expires = seen ? t?.Expires : null, StoreId = t?.StoreId, Receipt = seen && t?.SaleId is { } sale ? receipts.GetValueOrDefault(sale) : null,
                     Right = b.VariantId is null || v is null ? (bool?)null : v.Id == b.VariantId,
                 };
@@ -253,8 +252,9 @@ public static class RfidEndpoints
                 return new { Ok = found.Count > 0, Text = $"The reader answers. Firmware {firmware}. " + (found.Count > 0 ? $"Antennas connected: {string.Join(", ", found)}. Tags in front of it now: {tags.Count}." : "No antenna is connected to it."), Tags = (int?)tags.Count, Antennas = (List<int>?)found };
             }
             catch (ReaderProblem e) { return new { Ok = false, Text = e.Message, Tags = (int?)null, Antennas = (List<int>?)null }; }
-        }).Needs(Perm.Rfid).RequireRateLimiting("signin").WithMetadata(new OwnTransaction());
+        }).Needs(Perm.Settings).RequireRateLimiting("signin").WithMetadata(new OwnTransaction());
 
+        // Readers are set up by an admin only. Everybody else reads with them as they are.
         rfid.MapPost("/readers", async (ReaderBody b, Db db, Current me, Audit audit, ReaderLinks links, HttpContext ctx) =>
         {
             ctx.Response.OnCompleted(() => { links.Changed(); return Task.CompletedTask; }); // by then it is saved
@@ -265,7 +265,7 @@ public static class RfidEndpoints
             db.RfidReaders.Add(r);
             await audit.Write("reader.added", r.Name, await Plan(r, db), r.StoreId);
             return new { r.Id, Key = key }; // shown once, never stored
-        }).Needs(Perm.Rfid);
+        }).Needs(Perm.Settings);
 
         rfid.MapPut("/readers/{id:guid}", async (Guid id, ReaderBody b, Db db, Current me, Audit audit, ReaderLinks links, HttpContext ctx) =>
         {
@@ -275,7 +275,7 @@ public static class RfidEndpoints
             await Fill(r, b, db, me);
             await audit.Write("reader.changed", r.Name, $"{await Plan(r, db)}, {(r.Active ? "on" : "off")}", r.StoreId);
             return Results.NoContent();
-        }).Needs(Perm.Rfid);
+        }).Needs(Perm.Settings);
 
         // Out of the list: its line is closed, its key stops working, and its antennas are free. Old door alarms keep its name.
         rfid.MapDelete("/readers/{id:guid}", async (Guid id, Db db, Current me, Audit audit, ReaderLinks links, TimeProvider clock, HttpContext ctx) =>
@@ -287,25 +287,7 @@ public static class RfidEndpoints
             db.RfidAntennas.RemoveRange(await db.RfidAntennas.Where(a => a.ReaderId == id).ToListAsync());
             (r.Active, r.TillId, r.RemovedAt) = (false, null, clock.GetUtcNow().UtcDateTime);
             return Results.NoContent();
-        }).Needs(Perm.Rfid);
-
-        // How far it reads, changed while tags are being read. A door's range is part of its set-up.
-        rfid.MapPost("/readers/{id:guid}/range", async (Guid id, RangeBody b, Db db, Current me, ReaderLinks links, HttpContext ctx) =>
-        {
-            ctx.Response.OnCompleted(() => { links.Changed(); return Task.CompletedTask; });
-            var r = await db.RfidReaders.FirstOrDefaultAsync(r => r.Id == id && r.RemovedAt == null) ?? throw Refuse.NotFound("That reader");
-            me.NeedStore(r.StoreId);
-            if (r.Address == "") throw new Refuse("reader.range", "Set the range of this reader on the reader itself.");
-            var own = await db.RfidAntennas.Where(a => a.ReaderId == id).ToListAsync();
-            var these = own.Where(a => b.Antenna is null || a.Number == b.Antenna).ToList();
-            if (own.Count > 0 && these.Count == 0) throw Refuse.NotFound("That antenna");
-            if (own.Count == 0 ? r.Purpose == "door" : these.Any(a => a.Purpose == "door")) me.Need(Perm.Rfid);
-            foreach (var a in these) a.Power = Dbm(b.Power);
-            // An antenna without a range of its own would now send as strongly as this one.
-            if (b.Power > 0) foreach (var a in own.Where(a => a.Power == 0)) a.Power = Usual;
-            if (own.Count == 0 || these.Contains(own.MinBy(a => a.Number)!)) r.Power = Dbm(b.Power);
-            return Results.NoContent();
-        }).Needs(Perm.Rfid, Perm.Stock);
+        }).Needs(Perm.Settings);
 
         // Switches the siren on for a moment, to hear that the port and the wiring are right.
         rfid.MapPost("/readers/{id:guid}/siren", async (Guid id, Db db, Current me, ReaderLinks links) =>
@@ -317,7 +299,7 @@ public static class RfidEndpoints
             links.Ring(id);
             var ports = ReaderLinks.Ports(r.Siren);
             return new { Text = $"Port{(ports.Length > 1 ? "s" : "")} {string.Join(" and ", ports)} {(ports.Length > 1 ? "are" : "is")} on for 10 seconds." };
-        }).Needs(Perm.Rfid).RequireRateLimiting("signin");
+        }).Needs(Perm.Settings).RequireRateLimiting("signin");
 
         rfid.MapPost("/readers/{id:guid}/key", async (Guid id, Db db, Current me, Audit audit) =>
         {
@@ -327,7 +309,7 @@ public static class RfidEndpoints
             r.KeyHash = Secrets.HashToken(key);
             await audit.Write("reader.newkey", r.Name, "", r.StoreId);
             return new { Key = key };
-        }).Needs(Perm.Rfid);
+        }).Needs(Perm.Settings);
 
         // A scan. The first call says when it began and the next ones ask for everything heard from then on.
         rfid.MapGet("/readers/{id:guid}/reads", async (Guid id, long? from, int? antenna, Db db, Current me, RfidFeed feed, ReaderLinks links, TimeProvider clock) =>
@@ -457,9 +439,7 @@ public static class RfidEndpoints
         return r.Address == "" ? each : $"{r.Address}, {each}";
     }
 
-    /// <summary>The range of an antenna nobody chose one for, in dBm.</summary>
-    private const int Usual = 26;
-    private static int Dbm(int power) => power is 0 or (>= 20 and <= 33) ? power : throw new Refuse("reader.power", "The power is between 20 and 33 dBm.");
+    private static int Dbm(int power) => power is 0 or (>= D2184Reader.LeastPower and <= D2184Reader.MostPower) ? power : throw new Refuse("reader.power", $"The power is between {D2184Reader.LeastPower} and {D2184Reader.MostPower} dBm.");
 
     private static Refuse BadAddress() => new("reader.address", "Enter the reader's address on your own network, such as 192.168.0.178:4001, or its serial port, such as COM3.");
 }

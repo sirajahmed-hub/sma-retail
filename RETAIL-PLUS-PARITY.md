@@ -21,7 +21,7 @@ This list was made from the Retail Plus 2.5 user guide and from looking at an in
 | Client Entry | The same window, at the till and in the office. Price level, discount, points and tax can be changed only with the right to do so. |
 | Clients and Suppliers | Browse, Detail, History and Options, with flags, labels, envelopes and statements |
 | Inventory | Browse, Detail, Sales, Pricing, Ordering, Notes, Matrix, Kit and Special, and a new EPC tab with every single piece. Also new: photos in the list, how many were sold and are left, Check stock by any code, and Import from a CSV file with pictures. |
-| New Item Entry | The same window, with Suggest A SKU, Suggest A Price, the calculator and Calculate Margin |
+| New Item Entry | The same window, with the calculator and Calculate Margin. Suggest A SKU and Suggest A Price were taken out on request |
 | Orders | Browse, Order Sheet and Customer Orders. Blank, 1 Week Of Stock, 2 Weeks, Reorder Points and Monthly Sales. Post Order and Post Shipment. |
 | Invoices | Browse, Detail and Payment. Stat, Head, Penalty, refunds and "Distribute this payment". |
 | Reports, staff, set-up | Reports, Admin |

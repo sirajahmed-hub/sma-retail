@@ -1,13 +1,15 @@
 'use client'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as Press, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as Press, type MouseEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { api, messageOf, query } from './api'
+import { count as number } from './format'
+import type { How } from './pick'
 import { PAGE, Pager } from './ui'
 
 // The sheet every browse window of Retail Plus is made of: thousands of rows, many columns, one row marked.
 // Only the rows on the screen are drawn, so a shop with fifty thousand items scrolls as easily as one with fifty.
 
-export type GridCol<T> = { key: string; head: string; w: number; n?: boolean; mid?: boolean; grow?: boolean; tint?: boolean; sort?: boolean; cell: (r: T) => ReactNode }
+export type GridCol<T> = { key: string; head: string; top?: ReactNode; w: number; n?: boolean; mid?: boolean; grow?: boolean; tint?: boolean; sort?: boolean; cell: (r: T) => ReactNode }
 
 export const ROW = 34
 const HEAD = 34, SPARE = 8
@@ -20,16 +22,18 @@ export function gridKey(key: string, at: number, count: number, page = 12): numb
 
 type GridProps<T> = {
   label: string; cols: GridCol<T>[]; count: number; row: (i: number) => T | undefined
-  at: number; onAt: (i: number) => void; onOpen?: (r: T, i: number) => void
+  at: number; onAt: (i: number, how: How) => void; onOpen?: (r: T, i: number) => void
   sort?: string; desc?: boolean; onSort?: (key: string) => void
   need?: (first: number, last: number) => void; empty: ReactNode; off?: (r: T) => boolean; quiet?: boolean; className?: string
   /** Counts the times the list changed by itself. Someone reading further down is not pulled back to the mark then. */
   fresh?: number
   /** What the rows are called. The sheet then comes in pages, and the mark goes to the page that is opened. */
   paged?: [string, string]
+  /** Several rows can be selected, as in Excel. Without any, the marked row is the selected one. */
+  select?: { n: number; on: (r: T) => boolean; all: () => void; none: () => void }
 }
 
-export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc, onSort, need, empty, off, quiet, className = '', fresh = 0, paged }: GridProps<T>) {
+export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc, onSort, need, empty, off, quiet, className = '', fresh = 0, paged, select }: GridProps<T>) {
   const box = useRef<HTMLDivElement>(null)
   const id = useId()
   const [view, setView] = useState({ first: 0, last: 30 })
@@ -68,27 +72,37 @@ export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc,
   useEffect(() => { if (box.current) box.current.scrollLeft = 0 }, [heads])
   const columns: CSSProperties = { gridTemplateColumns: cols.map((c) => (c.grow ? `minmax(${c.w}px, 1fr)` : `${c.w}px`)).join(' ') }
   const wide = cols.reduce((s, c) => s + c.w, 0)
+  const many = !!select && select.n > 0
   const keys = (e: Press) => {
+    if (select && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); select.all(); return }
+    if (select && e.key === ' ') { e.preventDefault(); if (count) onAt(at, 'box'); return }
     const to = e.key === 'Home' ? 0 : e.key === 'End' ? count - 1 : gridKey(e.key, at, count, paged ? PAGE : Math.max(1, Math.floor(((box.current?.clientHeight ?? 400) - HEAD) / ROW) - 1))
-    if (to !== null) { e.preventDefault(); onAt(to) } else if (e.key === 'Enter' && onOpen) { const r = row(at); if (r) { e.preventDefault(); onOpen(r, at) } }
+    if (to !== null) { e.preventDefault(); onAt(to, e.shiftKey ? 'grow' : 'one') } else if (e.key === 'Enter' && onOpen) { const r = row(at); if (r) { e.preventDefault(); onOpen(r, at) } }
+  }
+  const press = (e: MouseEvent, i: number) => {
+    const inBox = !!(e.target as Element).closest('.flag')
+    // Shift would mark the text in between, and the box would take the keys away from the sheet.
+    if (select && (e.shiftKey || inBox)) { e.preventDefault(); box.current?.focus({ preventScroll: true }) }
+    onAt(i, e.button ? 'look' : e.shiftKey ? 'to' : inBox ? 'box' : e.ctrlKey || e.metaKey ? 'add' : 'one')
   }
   const kind = (c: GridCol<T>) => [c.n && 'n', c.mid && 'mid', c.tint && 'tint'].filter(Boolean).join(' ')
   const sheet = (
-    <div className={'grid ' + className} ref={box} role="grid" aria-label={label} aria-rowcount={count} aria-activedescendant={at >= 0 ? `${id}-${at}` : undefined} tabIndex={0} onScroll={look} onKeyDown={keys}>
+    <div className={'grid ' + className} ref={box} role="grid" aria-label={label} aria-multiselectable={select ? true : undefined} aria-rowcount={count} aria-activedescendant={at >= 0 ? `${id}-${at}` : undefined} tabIndex={0} onScroll={look} onKeyDown={keys}>
       <div style={{ minWidth: wide }}>
         <div className="grid-head" role="row" style={columns}>{cols.map((c) => (
           <div key={c.key} role="columnheader" aria-sort={sort === c.key ? (desc ? 'descending' : 'ascending') : undefined} className={kind(c)}>
-            {onSort && c.sort !== false ? <button type="button" tabIndex={-1} onClick={() => onSort(c.key)}>{c.head}{sort === c.key && (desc ? <ChevronDown size={14} /> : <ChevronUp size={14} />)}</button> : c.head}</div>))}</div>
+            {onSort && c.sort !== false ? <button type="button" tabIndex={-1} onClick={() => onSort(c.key)}>{c.head}{sort === c.key && (desc ? <ChevronDown size={14} /> : <ChevronUp size={14} />)}</button> : c.top ?? c.head}</div>))}</div>
         {count === 0 ? <div className="grid-none">{empty}</div> : <div className="grid-rows" style={{ height: (paged ? Math.min(count, PAGE) : count) * ROW }}>
           {Array.from({ length: Math.max(0, last - first + 1) }, (_, k) => first + k).map((i) => {
             const r = row(i)
-            return <div key={i} id={`${id}-${i}`} role="row" aria-rowindex={i + 1} aria-selected={i === at} className={'grid-row' + (i % 2 ? ' odd' : '') + (r && off?.(r) ? ' off' : '')} style={{ ...columns, top: (i - base) * ROW }} onMouseDown={() => onAt(i)} onDoubleClick={() => r && onOpen?.(r, i)}>
+            return <div key={i} id={`${id}-${i}`} role="row" aria-rowindex={i + 1} aria-selected={many ? !!r && select.on(r) : i === at} className={'grid-row' + (i % 2 ? ' odd' : '') + (many && i === at ? ' at' : '') + (r && off?.(r) ? ' off' : '')} style={{ ...columns, top: (i - base) * ROW }} onMouseDown={(e) => press(e, i)} onDoubleClick={() => r && onOpen?.(r, i)}>
               {cols.map((c) => <div key={c.key} role="gridcell" className={kind(c)}>{r ? c.cell(r) : ''}</div>)}</div>
           })}</div>}
       </div>
     </div>
   )
-  return paged ? <div className="paged">{sheet}<Pager page={page} total={count} what={paged} onPage={(p) => (quiet ? setOwn(p) : onAt(p * PAGE))} /></div> : sheet
+  return paged ? <div className="paged">{sheet}<Pager page={page} total={count} what={paged} onPage={(p) => (quiet ? setOwn(p) : onAt(p * PAGE, 'look'))}
+    note={many && <span className="picked"><b className="num">{number(select.n)} selected</b><button type="button" className="linkish" onClick={select.none}>Clear</button></span>} /></div> : sheet
 }
 
 /** A long list that the server hands out in pages. Rows not here yet are asked for when they come into sight. */

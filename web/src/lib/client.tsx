@@ -2,6 +2,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { ExternalLink, ImagePlus, Trash2 } from 'lucide-react'
 import { messageOf } from './api'
+import { MOST_PICTURE, PICTURE_RULE, PICTURE_TIP, PICTURE_TYPES, pictureProblem, THUMB } from './picture'
 import { Btn, Check, Field, IntBox, Modal, MoneyBox, Notice, PercentBox } from './ui'
 
 // The CLIENT ENTRY window of Retail Plus. The till and the office use the same one, and suppliers have it too.
@@ -21,28 +22,46 @@ export function clientChanges(now: Client, before: Client): Record<string, unkno
 }
 export const clientNamed = (c: Client) => !!(c.firstName.trim() || c.lastName.trim() || c.company.trim())
 
-/** Shrinks a photo in the browser, so a picture from a phone does not weigh five megabytes in the database. */
-export async function smallPhoto(file: File, most = 480): Promise<string> {
+async function shrunk(file: Blob, most: number) {
   const picture = await createImageBitmap(file).catch(() => { throw new Error('That file is not a picture this browser can open. Choose a JPG or PNG photo.') })
   const scale = Math.min(1, most / Math.max(picture.width, picture.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(picture.width * scale)); canvas.height = Math.max(1, Math.round(picture.height * scale))
   const pen = canvas.getContext('2d')!
+  pen.imageSmoothingQuality = 'high'
   pen.fillStyle = '#fff'; pen.fillRect(0, 0, canvas.width, canvas.height)
   pen.drawImage(picture, 0, 0, canvas.width, canvas.height)
+  picture.close()
+  return canvas
+}
+/** Shrinks a client's photo in the browser, so a picture from a phone does not weigh five megabytes in the database. */
+export async function smallPhoto(file: Blob): Promise<string> {
+  const canvas = await shrunk(file, 480)
   for (const quality of [0.82, 0.65, 0.45]) { const data = canvas.toDataURL('image/jpeg', quality); if (data.length < 190_000) return data }
   throw new Error('That picture is too detailed to keep. Choose a smaller one.')
 }
+/** An item's picture: only a thumbnail of about 2 KB, because there can be millions of items. */
+export async function thumbnail(file: Blob): Promise<string> {
+  const wrong = pictureProblem(file)
+  if (wrong) throw new Error(file.size > MOST_PICTURE ? `${wrong} ${PICTURE_TIP}` : wrong)
+  const canvas = await shrunk(file, THUMB)
+  for (const quality of [0.6, 0.45, 0.3, 0.15]) {
+    const webp = canvas.toDataURL('image/webp', quality), data = webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', quality) // a browser that cannot write WebP answers with a PNG
+    if ((data.length - data.indexOf(',') - 1) * 3 / 4 <= MOST_PICTURE) return data
+  }
+  throw new Error('That picture is too detailed to keep. Choose a simpler one.')
+}
 
-export function PhotoBox({ value, onChange, what }: { value: string; onChange?: (v: string) => void; what: string }) {
+export function PhotoBox({ value, onChange, what, thumb }: { value: string; onChange?: (v: string) => void; what: string; thumb?: boolean }) {
   const [error, setError] = useState('')
   const id = useId()
   return (
-    <div className="photo-box">
+    <div className={'photo-box' + (thumb ? ' small' : '')}>
       {value ? <img src={value} alt={what} /> : <span className="muted">No photo</span>}
       {onChange && <div className="row"><label className="btn small" htmlFor={id}><ImagePlus size={16} />{value ? 'Change' : 'Add photo'}</label>
-        <input id={id} type="file" accept="image/*" className="sr" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { setError(''); onChange(await smallPhoto(f)) } catch (x) { setError(messageOf(x)) } }} />
+        <input id={id} type="file" accept={thumb ? PICTURE_TYPES : 'image/*'} className="sr" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { setError(''); onChange(await (thumb ? thumbnail : smallPhoto)(f)) } catch (x) { setError(messageOf(x)) } }} />
         {value && <Btn look="quiet" size="small" square aria-label="Remove the photo" icon={<Trash2 size={16} />} onClick={() => onChange('')} />}</div>}
+      {onChange && thumb && <small className="muted">{PICTURE_RULE}</small>}
       {error && <Notice kind="bad">{error}</Notice>}
     </div>
   )

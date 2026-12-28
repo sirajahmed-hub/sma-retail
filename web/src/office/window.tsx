@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownAZ, ArrowDownToLine, ArrowUpToLine, Check, ChevronLeft, ChevronRight, CircleHelp, Columns2, ListChecks, Search, X } from 'lucide-react'
-import { api, messageOf, query } from '../lib/api'
-import { count } from '../lib/format'
+import { ArrowDownAZ, ArrowDownToLine, ArrowUpToLine, Check, ChevronLeft, ChevronRight, CircleHelp, Columns2, ListChecks, Minus, Search, X } from 'lucide-react'
+import { api, messageOf, query, useApi } from '../lib/api'
+import { count, plural } from '../lib/format'
 import { Grid, gridKey, useRows, type GridCol } from '../lib/grid'
 import { useLive } from '../lib/live'
 import { useNavigate } from '../lib/nav'
-import { Btn, Modal, Notice, PAGE as ROWS, SearchBox, Seg, useToast, useTry } from '../lib/ui'
+import { allBox, AS_TOLD, isPicked, NOTHING, onlyThese, sendTicks, ticksSaved, turned, type How } from '../lib/pick'
+import { Btn, Check as Tick, FormModal, Modal, Notice, PAGE as ROWS, SearchBox, Seg, useToast, useTry } from '../lib/ui'
 
 // The frame all the office windows of Retail Plus share: a row of tools, tabs, and the Browse sheet with its flags.
 
@@ -44,6 +45,8 @@ export const orderFor = (sheet: Pick<Sheet<never>, 'front' | 'sort' | 'desc'> & 
 }
 
 const PAGE = 100
+/** The most rows that can be selected in one go. */
+const MOST_PICKED = 5000
 /** @param live The rows keep up with sales by themselves. Only for while the list is what is being looked at. */
 export function useSheet<T extends Flagged, D extends { total: number } = { total: number }>(sheet: Sheet<T>, first: { q?: string; show?: string; by?: string } = {}, live = false) {
   const [find, setFind] = useState({ q: first.q ?? '', by: first.by ?? '' })
@@ -51,30 +54,73 @@ export function useSheet<T extends Flagged, D extends { total: number } = { tota
   const [order, setOrder] = useState(() => orderFor(sheet as never, first.by ?? ''))
   const [at, setAt] = useState(0)
   const [split, setSplit] = useState(false)
-  const [tick, setTick] = useState<Record<string, boolean>>({}) // flags pressed just now, shown before the server has answered
+  const [sel, setSel] = useState(AS_TOLD)
+  // Where a selection with Shift starts, and the row it was last taken to.
+  const anchor = useRef<{ i: number; id?: string } | null>(null), end = useRef(-1), turn = useRef(0)
   const path = sheet.path + query({ q: find.q.trim(), by: find.by, show, ...order, ...sheet.extra })
   // A sale can move every row. The mark goes along with its own record.
-  const marked = useRef<string | undefined>(undefined)
-  const rows = useRows<T, D>(path, sheet.shape as never, PAGE, (pages) => { for (const [p, list] of pages) { const i = list.findIndex((r) => r.id === marked.current); if (i >= 0) { setAt(p * PAGE + i); return } } })
+  const marked = useRef<string | undefined>(undefined), where = useRef(0)
+  const rows = useRows<T, D>(path, sheet.shape as never, PAGE, (pages) => {
+    for (const [p, list] of pages) { const i = list.findIndex((r) => r.id === anchor.current?.id); if (i >= 0) anchor.current!.i = p * PAGE + i }
+    for (const [p, list] of pages) { const i = list.findIndex((r) => r.id === marked.current); if (i >= 0) { if (end.current === where.current) end.current = p * PAGE + i; setAt(p * PAGE + i); return } }
+  })
   useLive(rows.refresh, live)
   const run = useTry()
   const say = useToast()
   const calm = useRef(rows.fresh)
-  useEffect(() => { if (calm.current === rows.fresh) setTick({}); calm.current = rows.fresh }, [rows.info]) // eslint-disable-line
+  useEffect(() => { if (calm.current === rows.fresh) setSel(AS_TOLD); calm.current = rows.fresh }, [rows.info]) // eslint-disable-line
   const mark = Math.min(at, Math.max(0, rows.total - 1))
   const raw = rows.row(mark)
-  marked.current = raw?.id
-  const row = useCallback((i: number) => { const r = rows.row(i); return r && r.id in tick ? { ...r, flagged: tick[r.id] } : r }, [rows.row, tick])
+  marked.current = raw?.id; where.current = mark
+  useEffect(() => { anchor.current = null }, [path])
+  const row = useCallback((i: number) => { const r = rows.row(i), on = !!r && isPicked(sel, r); return r && r.flagged !== on ? { ...r, flagged: on } : r }, [rows.row, sel])
+  const told = (rows.info as { ticked?: number } | undefined)?.ticked ?? 0, picked = sel.n ?? told
   const look = useCallback((p: Partial<typeof find>) => { setFind((f) => ({ ...f, ...p })); if (p.by !== undefined) setOrder(orderFor(sheet as never, p.by)); setAt(0) }, [sheet])
-  const flag = useCallback(async (r: T) => {
-    const on = !r.flagged
-    setTick((t) => ({ ...t, [r.id]: on }))
-    if (!(await run(() => api('/flags', { body: { kind: sheet.kind, on, ids: [r.id] } })))) setTick((t) => ({ ...t, [r.id]: !on }))
-  }, [run, sheet.kind])
-  const flagAll = async (on: boolean) => { let n = 0; if (await run(async () => { n = (await api<{ changed: number }>('/flags', { body: { kind: sheet.kind, on, q: find.q.trim() || null, by: find.by || null } })).changed })) { say(on ? `${count(n)} ticked` : `${count(n)} ticks taken off`); rows.reload() } }
+  // What could not be saved is not shown as selected either.
+  const send = useCallback(async (body: object, whole: boolean) => { const ok = await run(() => sendTicks(sheet.kind, () => api('/flags', { body: { kind: sheet.kind, ...body } }), whole)); if (!ok) { setSel(AS_TOLD); rows.reload() } return ok }, [run, sheet.kind, rows.reload])
+  const flag = useCallback((r: T) => { turn.current++; setSel((s) => turned(s, r.id, !r.flagged, told)); void send({ on: !r.flagged, ids: [r.id] }, false) }, [send, told])
+  const only = (ids: string[]) => { setSel(onlyThese(ids)); void send({ on: true, ids, only: true }, true) }
+  const none = () => { turn.current++; if (picked) { setSel(NOTHING); void send({ on: false }, true) } }
+  /** The ids of these rows. Those that are not on the screen yet are asked for. */
+  const idsOf = async (from: number, to: number) => {
+    const here = Array.from({ length: to - from + 1 }, (_, k) => rows.row(from + k)?.id)
+    return here.every(Boolean) ? (here as string[]) : (await allRows<T>(path, to - from + 1, sheet.shape as never, from)).map((r) => r.id)
+  }
+  const range = async (a: number, b: number) => {
+    const n = ++turn.current, from = Math.min(a, b), to = Math.max(a, b)
+    if (to - from >= MOST_PICKED) { say(`At most ${count(MOST_PICKED)} can be selected at a time.`, true); return }
+    const here = Array.from({ length: to - from + 1 }, (_, k) => rows.row(from + k)?.id)
+    if (here.every(Boolean)) only(here as string[])
+    else await run(async () => { const ids = await idsOf(from, to); if (n === turn.current) only(ids) })
+  }
+  /** Goes to a row and selects as Excel does. `go` is for a window that does not leave a record with changes. */
+  const pick = (i: number, how: How, go: (i: number) => void = setAt) => {
+    if (how !== 'look' && sheet.mayFlag) {
+      const r = row(i), start = (how === 'grow' && end.current !== mark ? null : anchor.current?.i) ?? mark
+      if (how === 'to' || how === 'grow') { if (!anchor.current || start === mark) anchor.current = { i: start, id: rows.row(start)?.id }; void range(start, i) }
+      else {
+        if (how === 'one') none()
+        else if (r && how === 'add' && !picked && raw && i !== mark) { turn.current++; only([raw.id, r.id]) }
+        else if (r) flag(r)
+        anchor.current = { i, id: r?.id }
+      }
+      end.current = i
+    }
+    go(i)
+  }
+  /** Selects everything found, or nothing at all. */
+  const flagAll = async (on: boolean) => {
+    if (!on) { none(); return }
+    const n = rows.total, plain = !show && n > PAGE
+    if (!n) return
+    if (!plain && n > MOST_PICKED) { say(`At most ${count(MOST_PICKED)} can be selected at a time.`, true); return }
+    turn.current++
+    // A long list is ticked by the server. A list that shows only some, such as what is out of stock, goes by its own rows.
+    if (await run(async () => { const body = plain ? { on: true, q: find.q.trim() || null, by: find.by || null } : { on: true, ids: await idsOf(0, n - 1) }; await sendTicks(sheet.kind, () => api('/flags', { body: { kind: sheet.kind, ...body } })) })) rows.reload()
+  }
   return {
     sheet, rows, row, at: mark, setAt: setAt as (i: number) => void, current: raw ? row(mark) : undefined, find, look, show, setShow: (s: string) => { setShow(s); setAt(0) },
-    order, sortBy: (sort: string) => { setOrder((o) => ({ sort, desc: o.sort === sort && !o.desc })); setAt(0) }, split, setSplit, flag, flagAll, path, reload: rows.reload,
+    order, sortBy: (sort: string) => { setOrder((o) => ({ sort, desc: o.sort === sort && !o.desc })); setAt(0) }, split, setSplit, flag, flagAll, pick, picked, path, reload: rows.reload,
   }
 }
 export type SheetState<T extends Flagged, D extends { total: number } = { total: number }> = ReturnType<typeof useSheet<T, D>>
@@ -82,8 +128,8 @@ export type SheetState<T extends Flagged, D extends { total: number } = { total:
 /** The tools every window has. The window adds its own between them. */
 export function commonTools<T extends Flagged, D extends { total: number }>(s: SheetState<T, D>, o: { locked: boolean; onFind: () => void; onHelp: () => void }) {
   return {
-    flags: { text: 'Select', icon: <ListChecks size={19} />, title: 'Tick rows to print, label or change them together', menu: [
-      ...(s.sheet.mayFlag ? [['Tick everything found', () => void s.flagAll(true)], ['Take all ticks off', () => void s.flagAll(false)]] as Choice[] : []),
+    flags: { text: 'Select', icon: <ListChecks size={19} />, title: 'Select rows to delete, print or change them together', menu: [
+      ...(s.sheet.mayFlag ? [['Select everything found', () => void s.flagAll(true)], ['Select nothing', () => void s.flagAll(false)]] as Choice[] : []),
       ...s.sheet.show.map(([k, text]): Choice => [`Show ${text.toLowerCase()}`, () => s.setShow(k), s.show === k])] } as Tool,
     find: { text: 'Find', icon: <Search size={19} />, act: o.onFind, title: 'Find (F2)' } as Tool,
     sort: { text: 'Sort', icon: <ArrowDownAZ size={19} />, menu: s.sheet.cols.filter((c) => c.sort !== false && c.head.trim().length > 1).map((c): Choice => [c.head, () => s.sortBy(c.key), s.order.sort === c.key]) } as Tool,
@@ -96,21 +142,25 @@ export function commonTools<T extends Flagged, D extends { total: number }>(s: S
 /** Closes what is open: one record goes back to its list, and the list goes back to Home. */
 export function CloseTool(toList?: () => void): Tool { const go = useNavigate(); return { text: 'Close', icon: <X size={19} />, act: toList ?? (() => go('/')), title: toList ? 'Back to the list' : 'Back to Home' } }
 
-export const flagCol = <T extends Flagged,>(s: { flag: (r: T) => unknown; mayFlag: boolean }): GridCol<T> => ({
-  key: 'flag', head: '✓', w: 38, mid: true, sort: false, cell: (r) => <button type="button" tabIndex={-1} className={'flag' + (r.flagged ? ' on' : '')} disabled={!s.mayFlag} aria-label={r.flagged ? 'Take the tick off' : 'Tick this row'} aria-pressed={r.flagged} onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={() => s.flag(r)}>{r.flagged && <Check size={14} strokeWidth={3.5} aria-hidden />}</button>,
+export const flagCol = <T extends Flagged,>(s: { flag: (r: T) => unknown; mayFlag: boolean; now: 'all' | 'some' | 'none'; all: (on: boolean) => unknown }): GridCol<T> => ({
+  key: 'flag', head: '✓', w: 38, mid: true, sort: false,
+  top: s.mayFlag && <button type="button" className={'flag' + (s.now === 'none' ? '' : ' on')} role="checkbox" aria-checked={s.now === 'some' ? 'mixed' : s.now === 'all'} aria-label="Select all" title={s.now === 'all' ? 'Select nothing' : 'Select all, on every page'} onClick={() => s.all(s.now !== 'all')}>{s.now === 'all' ? <Check size={14} strokeWidth={3.5} aria-hidden /> : s.now === 'some' && <Minus size={14} strokeWidth={3.5} aria-hidden />}</button>,
+  cell: (r) => <button type="button" tabIndex={-1} className={'flag' + (r.flagged ? ' on' : '')} disabled={!s.mayFlag} aria-label={r.flagged ? 'Take the tick off' : 'Tick this row'} aria-pressed={r.flagged} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { if (!e.detail) s.flag(r) /* the mouse is seen to by the sheet, which also knows about Shift */ }}>{r.flagged && <Check size={14} strokeWidth={3.5} aria-hidden />}</button>,
 })
 
 /** The Browse tab: "Look For" at the top, the sheet under it, and a second pane when it is split. */
 export function Browse<T extends Flagged, D extends { total: number }>({ s, onOpen, empty, top, foot, off }: { s: SheetState<T, D>; onOpen: () => void; empty: ReactNode; top?: ReactNode; foot?: ReactNode; off?: (r: T) => boolean }) {
   const { rows, sheet } = s
-  const cols = useMemo(() => { const front = frontOf(sheet as never, s.find.by); return [flagCol<T>({ flag: s.flag, mayFlag: sheet.mayFlag }), ...front.map((k) => sheet.cols.find((c) => c.key === k)!), ...sheet.cols.filter((c) => !front.includes(c.key))].map((c) => ({ ...c, tint: c.key === s.order.sort || front.includes(c.key) })) }, [s.flag, sheet, s.find.by, s.order.sort])
-  const pane = (quiet: boolean) => <Grid paged={sheet.name} label={quiet ? `${sheet.name[1]}, second view` : sheet.name[1]} cols={cols} count={rows.total} row={s.row} at={s.at} onAt={s.setAt} onOpen={onOpen} sort={s.order.sort} desc={s.order.desc} onSort={s.sortBy} need={rows.need} fresh={rows.fresh} quiet={quiet} off={off} empty={rows.loading ? 'Looking…' : empty} />
+  const now = allBox(rows.total, s.picked, Array.from({ length: Math.min(rows.total, MOST_ROWS) }, (_, i) => s.row(i)).filter((r) => !!r))
+  const all = useRef(s.flagAll); all.current = s.flagAll
+  const cols = useMemo(() => { const front = frontOf(sheet as never, s.find.by); return [flagCol<T>({ flag: s.flag, mayFlag: sheet.mayFlag, now, all: (on) => void all.current(on) }), ...front.map((k) => sheet.cols.find((c) => c.key === k)!), ...sheet.cols.filter((c) => !front.includes(c.key))].map((c) => ({ ...c, tint: c.key === s.order.sort || front.includes(c.key) })) }, [s.flag, sheet, s.find.by, s.order.sort, now])
+  const pane = (quiet: boolean) => <Grid paged={sheet.name} label={quiet ? `${sheet.name[1]}, second view` : sheet.name[1]} cols={cols} count={rows.total} row={s.row} at={s.at} onAt={(i, how) => s.pick(i, how, s.setAt)} select={sheet.mayFlag ? { n: s.picked, on: (r) => r.flagged, all: () => void s.flagAll(true), none: () => void s.flagAll(false) } : undefined} onOpen={onOpen} sort={s.order.sort} desc={s.order.desc} onSort={s.sortBy} need={rows.need} fresh={rows.fresh} quiet={quiet} off={off} empty={rows.loading ? 'Looking…' : empty} />
   return (
     <div className="browse">
       {rows.error && <Notice kind="bad">{rows.error}</Notice>}
       <div className="look-for no-print">
         <span className="label">Look For</span>
-        <div className="grow" onKeyDown={(e) => { const to = gridKey(e.key, s.at, rows.total, ROWS); if (to !== null) { e.preventDefault(); s.setAt(to) } else if (e.key === 'Enter') { e.preventDefault(); onOpen() } }}><SearchBox value={s.find.q} onChange={(q) => s.look({ q })} placeholder={sheet.by.find(([k]) => k === s.find.by)?.[1] ?? 'Anything'} /></div>
+        <div className="grow" onKeyDown={(e) => { const to = gridKey(e.key, s.at, rows.total, ROWS); if (to !== null) { e.preventDefault(); s.pick(to, e.shiftKey ? 'grow' : 'one', s.setAt) } else if (e.key === 'Enter') { e.preventDefault(); onOpen() } }}><SearchBox value={s.find.q} onChange={(q) => s.look({ q })} placeholder={sheet.by.find(([k]) => k === s.find.by)?.[1] ?? 'Anything'} /></div>
         <span className="label">Find By</span><Seg label="Find by" value={s.find.by} onChange={(by) => s.look({ by })} options={sheet.by} />
       </div>
       {top}
@@ -168,7 +218,10 @@ export function useRecord<D, F extends object>(path: string, current: string | u
 /** Saves a list as a file that Excel opens. A cell that would start a formula is made into plain text. */
 export function saveCsv(name: string, heads: string[], rows: (string | number | null | undefined)[][]) {
   const cell = (v: string | number | null | undefined) => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t) && !/^[+-]?[\d\s().-]+$/.test(t)) t = "'" + t; return /[",\r\n]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t }
-  const url = URL.createObjectURL(new Blob(['\ufeff' + [heads, ...rows].map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }))
+  saveFile(name, new Blob(['\ufeff' + [heads, ...rows].map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }))
+}
+export function saveFile(name: string, file: Blob) {
+  const url = URL.createObjectURL(file)
   const a = document.createElement('a')
   a.href = url; a.download = name; a.click()
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
@@ -182,12 +235,13 @@ export function SaveBar({ dirty, busy, error, onSave, onUndo }: { dirty: boolean
 export const HelpBox = ({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) => <Modal title={title} width={560} onClose={onClose} footer={<Btn look="primary" data-first="" onClick={onClose}>OK</Btn>}><div className="stack tight help-text">{children}</div></Modal>
 
 /** Every row of a Browse tab, or only the flagged ones, for printing. */
-export async function allRows<T>(path: string, most = 2000, shape: (d: never) => T[] = (d: { rows: T[] }) => d.rows): Promise<T[]> {
+export async function allRows<T>(path: string, most = 2000, shape: (d: never) => T[] = (d: { rows: T[] }) => d.rows, from = 0): Promise<T[]> {
   const rows: T[] = []
-  for (let skip = 0; skip < most; skip += 500) {
-    const d = await api<{ total: number; rows: T[] }>(path + (path.includes('?') ? '&' : '?') + `skip=${skip}&take=500`)
+  await ticksSaved()
+  for (let done = 0; done < most; done += 500) {
+    const d = await api<{ total: number; rows: T[] }>(path + (path.includes('?') ? '&' : '?') + `skip=${from + done}&take=${Math.min(500, most - done)}`)
     rows.push(...shape(d as never))
-    if (rows.length >= d.total) break
+    if (from + rows.length >= d.total) break
   }
   return rows
 }
@@ -197,5 +251,45 @@ export function ListSheet<T>({ title, sub, cols, rows, foot }: { title: string; 
   return (
     <div className="sheet-print"><h1>{title}</h1>{sub && <p>{sub}</p>}
       <table><thead><tr>{cols.map(([h, , n]) => <th key={h} className={n ? 'n' : ''}>{h}</th>)}</tr></thead><tbody>{rows.map((r, i) => <tr key={i}>{cols.map(([h, cell, n]) => <td key={h} className={n ? 'n' : ''}>{cell(r)}</td>)}</tr>)}</tbody>{foot && <tfoot>{foot}</tfoot>}</table></div>
+  )
+}
+
+/** How rows are selected, for the help of each window. */
+export const SELECTING = 'The box at the top selects all of them. Click the box in front of a row to select it too. Click one row, hold Shift and click another to select all between them, or hold Shift and press an arrow key. Ctrl and a click adds one row. A plain click starts again with that row.'
+
+const MOST_ROWS = 500
+/** Deletes the selected rows, or puts deleted ones back. Without a selection it is the marked row. */
+export function DeleteRows<T extends Flagged & { active: boolean }>({ here, path, to, what, name, cells, left, about, onClose, onDone }: {
+  here: T; /** Where the selected rows are, or null when one record is open. */ path: string | null; to: string; what: [string, string]; name: (r: T) => string; cells: (r: T) => [ReactNode, ReactNode]
+  /** What would go with them, such as stock in some store. It is asked first, and then has to be agreed to. */ left?: (rows: T[]) => Promise<string[]>; about: (gone: boolean, one: boolean) => string; onClose: () => void; onDone: () => void
+}) {
+  const gone = !here.active
+  const { data, error } = useApi<{ total: number; rows: T[] }>(path && path + query({ show: gone ? 'off' : '', ticked: true, take: MOST_ROWS }).replace('?', path.includes('?') ? '&' : '?'))
+  const rows = data?.rows.length ? data.rows : [here], waits = !!left && !gone, ids = rows.map((r) => r.id).join()
+  const [still, setStill] = useState<string[] | null>(null)
+  const [agreed, setAgreed] = useState(false)
+  const [failed, setFailed] = useState('')
+  const now = useRef({ rows, left })
+  now.current = { rows, left }
+  useEffect(() => {
+    if (!waits || (path && !data)) return
+    let here = true
+    now.current.left!(now.current.rows).then((s) => { if (here) setStill(s) }).catch((e) => { if (here) setFailed(messageOf(e)) })
+    return () => { here = false }
+  }, [waits, path, data, ids])
+  const say = useToast()
+  const verb = gone ? 'Put back' : 'Delete'
+  if (path && !data) return <Modal title={verb} width={480} onClose={onClose}>{error ? <Notice kind="bad">{error}</Notice> : <div className="loading" />}</Modal>
+  const one = rows.length === 1, title = one ? name(rows[0]) : plural(rows.length, ...what)
+  return (
+    <FormModal title={`${verb} ${title}?`} action={one ? verb : `${verb} ${title}`} look={gone ? 'primary' : 'danger'} width={520} disabled={waits && (!still || (still.length > 0 && !agreed))} onClose={onClose}
+      save={async () => { await api(to, { body: { active: gone, ids: rows.map((r) => r.id) }, timeout: 60000 }); say(`${title} ${gone ? 'put back' : 'deleted'}`); onDone() }}>
+      {!one && <ul className="doomed items">{rows.map((r) => { const [a, b] = cells(r); return <li key={r.id}><b>{name(r)}</b><span className="mono">{a}</span><span className="num">{b}</span></li> })}</ul>}
+      {data && data.total > rows.length && <Notice kind="warn">These are the first {count(rows.length)} of {count(data.total)}. Do the rest after them.</Notice>}
+      {failed && <Notice kind="bad">{failed}</Notice>}
+      {waits && !!still?.length && <><Notice kind="warn"><div className="stack tight"><div className="strong">{one ? 'It is' : 'Some are'} still in stock:</div>{still.slice(0, 6).map((s) => <div key={s}>{s}</div>)}{still.length > 6 && <div>and {count(still.length - 6)} more</div>}<div>Deleting takes {one ? 'it' : 'them'} away from every store. The stock becomes 0, and the tags are free for other items.</div></div></Notice>
+        <Tick checked={agreed} onChange={setAgreed}>Yes, delete {one ? 'it' : 'them'} in every store, with this stock</Tick></>}
+      <p>{about(gone, one)}</p>
+    </FormModal>
   )
 }

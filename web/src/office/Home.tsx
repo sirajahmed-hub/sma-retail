@@ -33,7 +33,7 @@ function Start({ done }: { done: NonNullable<Dash['start']> }) {
     [done.products, 'Add your items', 'Names, prices, barcodes, sizes and colours.', '/products'],
     [done.stock, 'Enter the stock you have', 'Do a stock count, or receive an order from a supplier.', '/stock/counts'],
     [done.staff, 'Add your staff', 'Each person gets their own staff number and PIN.', '/admin/staff'],
-    [done.till, 'Set up a till', 'Open /till on the selling computer and type the code shown here.', '/admin/tills'],
+    [done.till, 'Set up a till', 'Get its address and code here, and type them on the selling computer.', '/admin/tills'],
   ]
   return (
     <section className="card"><header><h2>Getting started</h2><span className="muted small">{steps.filter((s) => s[0]).length} of {steps.length} done</span></header>

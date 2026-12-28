@@ -162,6 +162,74 @@ public class RetailPlusTests(Shop shop) : IClassFixture<Shop>
     }
 
     [Fact]
+    public async Task A_new_selection_takes_the_place_of_the_old_one()
+    {
+        var owner = await shop.OwnerNow();
+        async Task<List<Guid>> Ticked(string path) { var d = (await owner.Get($"{path}{(path.Contains('?') ? "&" : "?")}show=flagged&take=500")).Ok().Body!; var ids = d["rows"]!.AsArray().Select(r => (Guid)r!["id"]!).Order().ToList(); Assert.Equal(ids.Count, (int)d["ticked"]!); return ids; }
+        var (_, a, _) = await Item(); var (_, b, _) = await Item(); var (_, c, _) = await Item();
+        foreach (var (kind, path, ids) in new[] { ("items", "/inventory", new[] { a, b, c }), ("clients", "/clients", new[] { await Client(new { firstName = "Tick", lastName = "One" }), await Client(new { firstName = "Tick", lastName = "Two" }), await Client(new { firstName = "Tick", lastName = "Three" }) }) })
+        {
+            (await owner.Post("/flags", new { kind, on = true, ids = ids[..2], only = true })).Ok();
+            Assert.Equal(ids[..2].Order(), await Ticked(path));
+            (await owner.Post("/flags", new { kind, on = true, ids = ids[1..], only = true })).Ok();
+            Assert.Equal(ids[1..].Order(), await Ticked(path));
+            (await owner.Post("/flags", new { kind, on = true, only = true })).Is(400, "flags.only");
+            (await owner.Post("/flags", new { kind, on = false })).Ok();
+            Assert.Empty(await Ticked(path));
+        }
+    }
+
+    [Fact]
+    public async Task Selected_clients_are_deleted_together()
+    {
+        var owner = await shop.OwnerNow();
+        var ids = new[] { await Client(new { firstName = "Gone", lastName = "Together1" }), await Client(new { firstName = "Gone", lastName = "Together2" }) };
+        (await owner.Post("/flags", new { kind = "clients", on = true, ids, only = true })).Ok();
+        Assert.Equal(404, (int)(await owner.Post("/clients/active", new { active = false, ids = new[] { ids[0], Guid.NewGuid() } })).Status);
+        Assert.Equal(2, (int)(await owner.Get("/clients?q=Together&ticked=true")).Ok()["total"]!); // one was wrong, so nobody went
+        (await owner.Post("/clients/active", new { active = false, ids })).Ok();
+        Assert.Equal(0, (int)(await owner.Get("/clients?q=Together")).Ok()["total"]!);
+        Assert.Equal(2, (int)(await owner.Get("/clients?q=Together&show=off")).Ok()["total"]!);
+        (await owner.Post("/clients/active", new { active = true, ids })).Ok();
+        Assert.Equal(2, (int)(await owner.Get("/clients?q=Together")).Ok()["total"]!);
+    }
+
+    [Fact]
+    public async Task Ticked_items_are_deleted_together_and_can_come_back()
+    {
+        var owner = await shop.OwnerNow();
+        async Task<int> Find(Guid v, string show = "") => (int)(await owner.Get($"/inventory?q={(string)(await owner.Get($"/inventory?take=500&show={show}")).Ok()["rows"]!.AsArray().First(r => (Guid)r!["id"]! == v)!["sku"]!}&by=sku&show={show}")).Ok()["total"]!;
+        var (_, a, _) = await Item(variant: x => x["inStock"] = 3_000L);
+        var (_, b, _) = await Item();
+        var (_, c, _) = await Item();
+        (await owner.Post("/flags", new { kind = "items", on = true, ids = new[] { a, b } })).Ok();
+        var all = (await owner.Get("/inventory?show=flagged&take=500")).Ok()["rows"]!.AsArray().Select(r => (Guid)r!["id"]!).ToList();
+        Assert.Contains(a, all); Assert.Contains(b, all); Assert.DoesNotContain(c, all);
+
+        // One that does not exist: then none of them goes.
+        Assert.Equal(404, (int)(await owner.Post("/inventory/active", new { active = false, ids = new[] { a, Guid.NewGuid() } })).Status);
+        Assert.Equal(1, await Find(a));
+        (await owner.Post("/inventory/active", new { active = false, ids = Array.Empty<Guid>() })).Is(400, "items.many");
+
+        // Before that it is told what every store still has, also a store that is not being looked at.
+        (await owner.Post("/stock/adjust", new { storeId = shop.Islamabad, variantId = b, qty = 2000, reason = "Found" })).Ok();
+        var left = (await owner.Post("/inventory/left", new { ids = new[] { a, b } })).Ok().Body!.AsArray();
+        Assert.Equal([(b, 10_000L), (a, 3_000L), (b, 2_000L)], left.Select(l => ((Guid)l!["variantId"]!, (long)l["onHand"]!)).OrderByDescending(l => l.Item2));
+        Assert.Equal(2, left.Select(l => (string)l!["store"]!).Distinct().Count());
+
+        Assert.Equal(2, (int)(await owner.Post("/inventory/active", new { active = false, ids = new[] { a, b } })).Ok()["changed"]!);
+        Assert.Equal(1, await Find(a, "off")); Assert.Equal(1, await Find(b, "off")); Assert.Equal(1, await Find(c));
+        // The ticks went with them, so putting back asks for new ones.
+        Assert.DoesNotContain((await owner.Get("/inventory?show=off&ticked=true&take=500")).Ok()["rows"]!.AsArray(), r => (Guid)r!["id"]! == a);
+        (await owner.Post("/flags", new { kind = "items", on = true, ids = new[] { a } })).Ok();
+        Assert.Contains((await owner.Get("/inventory?show=off&ticked=true&take=500")).Ok()["rows"]!.AsArray(), r => (Guid)r!["id"]! == a);
+
+        (await owner.Post("/inventory/active", new { active = true, ids = new[] { a, b } })).Ok();
+        var back = (await owner.Get("/inventory?take=500")).Ok()["rows"]!.AsArray().First(r => (Guid)r!["id"]! == a)!;
+        Assert.Equal((0, false), ((long)back["onHand"]!, (bool)back["flagged"]!)); // its stock went when it was deleted
+    }
+
+    [Fact]
     public async Task Buying_more_gets_the_next_price()
     {
         var till = await shop.OpenTill();
@@ -210,6 +278,29 @@ public class RetailPlusTests(Shop shop) : IClassFixture<Shop>
         Assert.Equal((11, 11), await Now());
         (await (await shop.OwnerNow()).Post("/stock/adjust", new { storeId = shop.Lahore, variantId = v, qty = -2000, reason = "Broken" })).Ok();
         Assert.Equal((9, 9), await Now());
+    }
+
+    [Fact]
+    public async Task The_office_prints_a_receipt_again_as_the_till_did()
+    {
+        var till = await shop.OpenTill();
+        var (_, v, _) = await Item();
+        var sale = till.Sale([(v, 2000, 11800, 3600)]);
+        await till.Sync("sale", sale);
+        string no = (string)sale["receiptNo"]!, id = (string)sale["id"]!;
+        var office = await shop.OwnerNow();
+        var r = (await office.Get($"/sales/{id}/receipt")).Ok().Body!;
+        var same = (await till.Http.Get("/till/sales?q=" + no)).Ok().Body![0]!;
+        foreach (var f in (string[])["receiptNo", "kind", "soldAt", "total", "rounding", "tax", "discount", "cashier", "till"]) Assert.Equal(same[f]?.ToJsonString(), r["sale"]![f]?.ToJsonString());
+        Assert.False(string.IsNullOrEmpty((string?)r["sale"]!["till"]));
+        Assert.Equal((2000, 23600), ((long)r["sale"]!["lines"]![0]!["qty"]!, (long)r["sale"]!["lines"]![0]!["total"]!));
+        Assert.Equal((await till.Http.Get("/till/data")).Ok().Body!["catalog"]!["store"]!.ToJsonString(), r["store"]!.ToJsonString());
+        // What a shop pays for its goods is nobody's business but its own.
+        Assert.DoesNotContain("cost", r.ToJsonString());
+        // Its whole number finds it outside the dates on the screen, a part of it does not.
+        Assert.Single((await office.Get($"/sales?from=2020-01-01&to=2020-01-02&q={no}")).Ok()["rows"].AsArray());
+        Assert.Empty((await office.Get($"/sales?from=2020-01-01&to=2020-01-02&q={no[..^2]}")).Ok()["rows"].AsArray());
+        (await till.Http.Get($"/sales/{id}/receipt")).Is(401, "auth.password");
     }
 
     [Fact]

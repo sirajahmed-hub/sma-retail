@@ -26,7 +26,7 @@ public static class InvoiceEndpoints
     {
         var store = me.StoreFilter(storeId);
         var query = db.Sales.Where(s => s.Kind == "sale" && s.CustomerId != null && s.OnAccount > 0 && (store == null || s.StoreId == store));
-        query = show == "off" ? query.Where(s => s.Voided) : query.Where(s => !s.Voided);
+        if (show != "all") query = show == "off" ? query.Where(s => s.Voided) : query.Where(s => !s.Voided);
         if (show == "open") query = query.Where(s => s.Due > 0 || s.Penalty > 0);
         if (show == "flagged") query = query.Where(s => s.Flagged);
         foreach (var w in Common.Words(q))
@@ -67,7 +67,7 @@ public static class InvoiceEndpoints
                         select new { l.SaleId, t.Number, l.Tax };
             return new
             {
-                Total = await query.CountAsync(), Owed = await query.SumAsync(s => s.Due + s.Penalty),
+                Total = await query.CountAsync(), Ticked = await Fitting(db, me, null, null, show == "off" ? "off" : null, storeId).CountAsync(s => s.Flagged), Owed = await query.SumAsync(s => s.Due + s.Penalty),
                 Rows = await sorted.Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 100, 1, 500)).Select(s => new
                 {
                     s.Id, s.Flagged, s.CustomerId, Customer = db.Customers.Where(c => c.Id == s.CustomerId).Select(c => new { c.FirstName, c.LastName, c.Company, c.AccountNo, c.Number }).FirstOrDefault(),

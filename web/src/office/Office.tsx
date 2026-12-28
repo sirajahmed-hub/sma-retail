@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, usePathname } from '../lib/nav'
-import { Boxes, ChartColumn, Factory, FileText, HandCoins, House, Keyboard, Menu, MonitorSmartphone, Moon, Package, Receipt, RefreshCw, Settings, Store, Sun, Truck, UserRound, Users } from 'lucide-react'
+import { Boxes, ChartColumn, Factory, FileText, HandCoins, House, Keyboard, Menu, Moon, Package, Receipt, RefreshCw, Settings, Store, Sun, Truck, UserRound, Users } from 'lucide-react'
 import { api, messageOf, Offline } from '../lib/api'
 import { Door as Frame } from '../lib/door'
 import { turn } from '../lib/keys'
@@ -23,7 +23,7 @@ export default function Office({ children }: { children: ReactNode }) {
   useEffect(() => { void load(); window.addEventListener('sma-signed-out', load); return () => window.removeEventListener('sma-signed-out', load) }, [load])
   const signOut = async () => { await api('/auth/signout', { method: 'POST' }); await load() }
 
-  if (error && !state) return <Door title="No connection"><Notice kind="warn">{error}</Notice><Btn look="primary" onClick={load}>Try again</Btn><a className="btn" href="/till">Open the till</a></Door>
+  if (error && !state) return <Door title="No connection"><Notice kind="warn">{error}</Notice><Btn look="primary" onClick={load}>Try again</Btn></Door>
   if (!state) return <div className="loading" />
   if (state.setupNeeded) return <Setup onDone={load} />
   // Someone signed in at the till with a PIN has not signed in to the office.
@@ -53,7 +53,7 @@ function SignIn({ business, onDone }: { business: string; onDone: () => Promise<
         </> : <Field label="Code from your phone" help="Lost your phone? Type one of your recovery codes."><input autoFocus data-first autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} style={{ fontSize: '1.4rem', letterSpacing: '.14em', textAlign: 'center' }} /></Field>}
         {error && <Notice kind="bad">{error}</Notice>}
         <Btn look="primary" size="big" block type="submit" busy={busy} disabled={!userName || !password || (needCode && !code)}>Sign in</Btn>
-        {needCode ? <Btn look="quiet" onClick={() => { setNeedCode(false); setCode(''); setError('') }}>Back</Btn> : <a className="btn block" href="/till"><MonitorSmartphone size={18} />Open the till</a>}
+        {needCode && <Btn look="quiet" onClick={() => { setNeedCode(false); setCode(''); setError('') }}>Back</Btn>}
       </form>
     </Door>
   )
@@ -143,7 +143,7 @@ function KeysHelp({ pages, onClose }: { pages: string[]; onClose: () => void }) 
 }
 
 function Shell({ children }: { children: ReactNode }) {
-  const { me, business, demo, till, tills, stores, store, setStore, can, signOut } = useSession()
+  const { me, business, demo, stores, store, setStore, can, signOut } = useSession()
   const [open, setOpen] = useState(false)
   const [look, setLook] = useState(theme)
   const [keys, setKeys] = useState(false)
@@ -172,7 +172,6 @@ function Shell({ children }: { children: ReactNode }) {
         <div className="brand"><img src="/icon.svg" alt="" /><span>{business}<small>SMA Retail V2</small></span></div>
         {mine.map(([to, text, icon], i) => <NavLink key={to} to={to} end={to === '/'} className="page-link" title={i < 9 ? `Alt+${i + 1}` : undefined} aria-keyshortcuts={i < 9 ? `Alt+${i + 1}` : undefined}>{icon}{text}</NavLink>)}
         {newVersion && <button type="button" className="bar-btn fresh" title="Reloads this page. Save what you are typing first." onClick={() => location.reload()}><RefreshCw size={17} />New version: update</button>}
-        <a className="btn primary" href="/till" title={tills > 1 ? `This browser can open ${tills} tills. It asks which one.` : till ? `This browser is ${till.name}` : 'This browser is not set up as a till yet. It will ask for a set-up code.'}><MonitorSmartphone size={18} />{till && tills === 1 ? `Open ${till.name}` : 'Open the till'}</a>
         <div className="who stack tight">
           <NavLink to="/account" title="My account: your details, password and PIN"><UserRound size={19} /><span style={{ lineHeight: 1.2 }}>{me.fullName}<br /><span className="small" style={{ color: 'var(--frame-ink-2)' }}>{me.role}</span></span></NavLink>
           <div className="row" style={{ padding: '0 4px 4px' }}>

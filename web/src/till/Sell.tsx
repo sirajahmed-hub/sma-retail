@@ -4,6 +4,7 @@ import { messageOf } from '../lib/api'
 import { cleanEpc } from '../lib/epc'
 import { useNewVersion } from '../lib/offline'
 import { day, money, percent, qty as showQty, rs } from '../lib/format'
+import { cleanCode, isReceiptNo } from '../lib/codes'
 import { Btn, Confirm, Empty, Field, FormModal, Modal, MoneyBox, usePrint, useToast } from '../lib/ui'
 import { AddLyingBtn, CartDiscountDialog, CloseShiftDialog, DoneDialog, DrawerDialog, HeldDialog, HoldDialog, LineDialog, LogOutDialog, OffersDialog, PayDialog, PiecesDialog, ReceiptsDialog, SyncDialog, TagsDialog, TaxDialog, useApproval, WeightDialog } from './dialogs'
 import { AlarmBar } from '../lib/alarm'
@@ -13,7 +14,7 @@ import { addressOf, notAdded, readerTrouble, till, useTill, type Good, type Line
 import { ProfileDialog, usesOffice } from './Profile'
 import { Receipt } from './Receipt'
 
-type Dialog = 'pay' | 'discount' | 'coupon' | 'hold' | 'held' | 'receipts' | 'return' | 'cash' | 'shift' | 'close' | 'tags' | 'sync' | 'offers' | 'clear' | 'me' | 'out' | 'find' | 'c-find' | 'c-new' | 'c-edit' | 'c-ship' | 'c-history' | 'orders' | 'tax' | null
+type Dialog = 'pay' | 'discount' | 'coupon' | 'hold' | 'held' | 'receipts' | 'receipt' | 'return' | 'cash' | 'shift' | 'close' | 'tags' | 'sync' | 'offers' | 'clear' | 'me' | 'out' | 'find' | 'c-find' | 'c-new' | 'c-edit' | 'c-ship' | 'c-history' | 'orders' | 'tax' | null
 type Menu = 'main' | 'clients' | 'credits' | 'special' | 'drawer'
 type Key = { key: string; text: string; icon: ReactNode; act: () => void; off?: boolean; badge?: number; look?: string }
 
@@ -100,6 +101,7 @@ export function Sell() {
     const serials = till.pieces({ serial: code }, 20)
     if (serials.length === 1) { setQ(''); void tags([serials[0].epc]); return }
     if (serials.length > 1) { setQ(''); setChoosing({ title: 'More than one item has this serial number', serial: code }); return }
+    if (isReceiptNo(code)) { setQ(''); setLook({ text: cleanCode(code), many: 1 }); setDialog('receipt'); return } // the barcode at the foot of a receipt
     if (/^\d{6,}$/.test(code)) { setQ(''); say(`No item has the code ${code}.`, true); return } // a barcode nobody knows is not a name
     const named = findItems(s.goods, 'name', code)
     if (named.length === 1) { setQ(''); add(named[0], times * 1000) } else { setQ(''); find(code, times) }
@@ -213,7 +215,7 @@ export function Sell() {
         <button className="pill" type="button" aria-label={'RFID tags. ' + rfid} title={trouble ?? undefined} onClick={() => setDialog('tags')}><i className={'lamp ' + (!s.readerLive || (trouble && (s.reader!.here || s.reader!.at.length)) ? 'off' : !trouble && s.autoTags ? 'on' : '')} /><Nfc size={16} aria-hidden /><span className="hide-m">{rfid}</span></button>
         <span className="grow" />
         {newVersion && <button className="bar-btn fresh" type="button" title="A new version is ready. The sale in the cart stays." onClick={() => location.reload()}><RefreshCw size={17} />Update</button>}
-        {usesOffice(s.user!.perms) && <a className="bar-btn" href="/" title="Go to the office"><MonitorSmartphone size={17} /><span className="hide-m">Office</span></a>}
+        {usesOffice(s.user!.perms) && <a className="bar-btn" href="/" target="_blank" rel="noopener" title="Opens the office beside the till"><MonitorSmartphone size={17} /><span className="hide-m">Office</span></a>}
         <button className="bar-btn" type="button" aria-label={`My profile, ${s.user!.fullName}`} title="Your details and PIN" onClick={() => setDialog('me')}><UserRound size={17} /><span className="hide-m">{s.user!.fullName.split(' ')[0]}</span></button>
         <button className="bar-btn" type="button" aria-label="Log out" title="Log out (F12)" onClick={logOut}><LogOut size={17} /><span className="hide-m">Log out</span></button>
       </header>
@@ -278,7 +280,7 @@ export function Sell() {
       {(dialog === 'discount' || dialog === 'coupon') && <CartDiscountDialog coupon={dialog === 'coupon'} onClose={close} />}
       {dialog === 'hold' && <HoldDialog onClose={close} />}
       {dialog === 'held' && <HeldDialog onClose={close} />}
-      {(dialog === 'receipts' || dialog === 'return') && <ReceiptsDialog forReturn={dialog === 'return'} onClose={close} onPrint={(x) => printSale(x, x.kind === 'sale')} />}
+      {(dialog === 'receipts' || dialog === 'return' || dialog === 'receipt') && <ReceiptsDialog forReturn={dialog === 'return'} first={dialog === 'receipt' ? look.text : ''} onClose={close} onPrint={(x) => printSale(x, x.kind === 'sale')} />}
       {dialog === 'cash' && <DrawerDialog onClose={close} />}
       {dialog === 'close' && <CloseShiftDialog onClose={close} />}
       {dialog === 'shift' && <OpenShift onClose={close} />}

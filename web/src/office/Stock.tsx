@@ -1,15 +1,17 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Go, NavLink, useNavigate, useSearchParams } from '../lib/nav'
-import { ArrowLeft, ArrowLeftRight, ArrowRight, Boxes, CircleCheck, CircleHelp, ClipboardList, Coins, Download, FileUp, Nfc, PackageMinus, PackagePlus, PackageX, PlugZap, Plus, RotateCcw, ScanBarcode, Search, Siren, Trash2, Undo2 } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Boxes, CircleCheck, CircleHelp, ClipboardList, Coins, Download, FileUp, Nfc, PackageMinus, PackagePlus, PackageX, Play, PlugZap, Plus, ScanBarcode, Search, Siren, Square, Trash2, Undo2 } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { useLiveApi } from '../lib/live'
 import { cleanEpc } from '../lib/epc'
 import { beep } from '../lib/sound'
 import { ago, count, dateTime, day, matches, money, plural, qty, rsShort } from '../lib/format'
 import { Btn, Check, Confirm, Empty, Field, FindBox, FormModal, ItemPicker, itemName, Modal, Notice, PAGE, Pager, QtyBox, SearchBox, Seg, Table, Tag, colsBy, useToast, useTry, type By, type Item } from '../lib/ui'
+import { HANDHELD } from '../lib/handheld'
 import { HandheldButton } from './Handheld'
 import { StoreField, useOneStore, useSession } from './session'
 import { CategorySelect, CategoryTag, ItemCell, type Category } from './category'
+import { leftText, useLeaving } from './Leaving'
 import { Tile } from './tile'
 import { NewItem } from './NewItem'
 import { MadeTag, PiecesDone, PieceRows } from './Pieces'
@@ -97,7 +99,7 @@ export function AddStock({ first, onClose }: { first?: Item; onClose: () => void
   const [item, setItem] = useState<Item | null>(first ?? null)
   const [n, setN] = useState<number | null>(null)
   const [reason, setReason] = useState('New stock')
-  const [from, setFrom] = useState<Source>('give')
+  const [from, setFrom] = useState<Source>('read')
   const [rows, setRows] = useState<PieceRow[]>([])
   const [dates, setDates] = useState(noDates)
   const [reading, setReading] = useState(false)
@@ -121,7 +123,7 @@ export function AddStock({ first, onClose }: { first?: Item; onClose: () => void
           <Dates need={item.trackExpiry} value={dates} onChange={setDates} />
           {(!item.trackExpiry || dates.expires) && <OlderFirst storeId={storeId} variantId={item.id} expires={dates.expires} />}
           {serialized && !!n && !pieces && <Notice kind="warn">Type a whole number. Each piece has its own serial number.</Notice>}
-          {pieces > 0 && <PieceRows variantId={item.id} storeId={storeId} n={pieces} from={from} onFrom={setFrom} serialized={serialized} rows={rows} onRows={setRows} />}
+          {pieces > 0 && <PieceRows variantId={item.id} storeId={storeId} n={pieces} from={from} onFrom={setFrom} serialized={serialized} must={item.trackRfid} rows={rows} onRows={setRows} />}
           <Field label="Reason" help="Kept on record with your name."><input list="add-reasons" value={reason} onChange={(e) => setReason(e.target.value)} /></Field><datalist id="add-reasons">{['New stock', 'Found', 'Entered wrongly before'].map((r) => <option key={r} value={r} />)}</datalist></>}
     </FormModal>
   )
@@ -151,20 +153,30 @@ function Moves({ level, onClose, onChanged, onEdit }: { level: Level; onClose: (
   const { zone } = useSession()
   const { data, loading, error } = useLiveApi<{ id: string; at: string; kind: string; qty: number; note: string; by: string | null; receipt: string | null }[]>('/stock/moves' + query({ variantId: level.id, storeId: level.storeId }))
   const [adjust, setAdjust] = useState(false)
-  const [way, setWay] = useState<'out' | 'in'>('out')
-  const [n, setN] = useState<number | null>(null)
-  const [reason, setReason] = useState('Damaged')
-  const say = useToast()
   const go = useNavigate()
   return (
     <Modal title={itemName(level)} width={680} onClose={onClose} footer={<><span className="grow muted">{level.store}: <b className="num" style={{ color: 'var(--ink)' }}>{qty(level.onHand)} {level.unit}</b> in stock</span>{level.epcs > 0 && <Btn icon={<Nfc size={17} />} onClick={() => go('/stock/rfid' + query({ view: 'tags', by: 'sku', q: level.sku }))}>{plural(level.epcs, 'EPC')}</Btn>}{onEdit && <Btn onClick={onEdit}>Open the item</Btn>}<Btn look="primary" onClick={() => setAdjust(true)}>Adjust stock</Btn></>}>
       <div style={{ margin: '0 -22px' }}><Table what={['change', 'changes']} rows={data} loading={loading} error={error} rowKey={(m) => m.id} empty="No movements yet." cols={[{ head: 'When', cell: (m) => dateTime(m.at, zone) }, { head: 'What', cell: (m) => <>{moveName[m.kind] ?? m.kind}<div className="sub">{m.receipt ?? m.note}</div></> }, { head: 'By', cell: (m) => m.by }, { head: 'Quantity', n: true, cell: (m) => (m.qty > 0 ? '+' : '') + qty(m.qty) }]} /></div>
-      {adjust && <FormModal title="Adjust stock" width={420} onClose={() => setAdjust(false)} disabled={!n} save={async () => { await api('/stock/adjust', { body: { storeId: level.storeId, variantId: level.id, qty: way === 'in' ? n : -n!, reason } }); say('Stock adjusted'); onChanged() }}>
-        <Seg label="Direction" value={way} onChange={(w) => { setWay(w); setReason(w === 'out' ? 'Damaged' : 'Found') }} options={[['out', 'Take away'], ['in', 'Add']]} />
-        <Field label={`Quantity (${level.unit})`}><QtyBox autoFocus data-first value={n} onChange={setN} /></Field>
-        <Field label="Reason" help="Kept on record with your name."><input list="reasons" value={reason} onChange={(e) => setReason(e.target.value)} /></Field><datalist id="reasons">{(way === 'out' ? ['Damaged', 'Expired', 'Lost or stolen', 'Used in the shop'] : ['Found', 'Entered wrongly before']).map((r) => <option key={r} value={r} />)}</datalist>
-      </FormModal>}
+      {adjust && <Adjust level={level} onClose={() => setAdjust(false)} onChanged={onChanged} />}
     </Modal>
+  )
+}
+
+function Adjust({ level, onClose, onChanged }: { level: Level; onClose: () => void; onChanged: () => void }) {
+  const [way, setWay] = useState<'out' | 'in'>('out')
+  const [n, setN] = useState<number | null>(null)
+  const [reason, setReason] = useState('Damaged')
+  const say = useToast()
+  const out = way === 'out' ? n ?? 0 : 0, short = out > level.onHand
+  const gone = useLeaving(level.storeId, level.id, short ? 0 : out, level.onHand)
+  return (
+    <FormModal title="Adjust stock" width={560} onClose={onClose} disabled={!n || short || (way === 'out' && !gone.ready)} save={async () => { const r = await api<{ free: number }>('/stock/adjust', { body: { storeId: level.storeId, variantId: level.id, qty: way === 'in' ? n : -n!, reason, epcs: way === 'out' ? gone.epcs : [] } }); say('Stock adjusted.' + leftText(r.free)); onChanged() }}>
+      <Seg label="Direction" value={way} onChange={(w) => { setWay(w); setReason(w === 'out' ? 'Damaged' : 'Found') }} options={[['out', 'Take away'], ['in', 'Add']]} />
+      <Field label={`Quantity (${level.unit})`} help={`${qty(level.onHand)} in stock.`}><QtyBox autoFocus data-first value={n} onChange={setN} /></Field>
+      {short && <Notice kind="bad">There are only {qty(level.onHand)} in this store.</Notice>}
+      {gone.box}
+      <Field label="Reason" help="Kept on record with your name."><input list="reasons" value={reason} onChange={(e) => setReason(e.target.value)} /></Field><datalist id="reasons">{(way === 'out' ? ['Damaged', 'Expired', 'Lost or stolen', 'Used in the shop'] : ['Found', 'Entered wrongly before']).map((r) => <option key={r} value={r} />)}</datalist>
+    </FormModal>
   )
 }
 
@@ -184,19 +196,23 @@ export function placesToRead(readers: Pick<Reader, 'id' | 'name' | 'address' | '
   })
 }
 
-/** Collects tags from an attached reader, from a handheld that types each tag like a keyboard, or from a file. */
-/** A scan is over when nothing new answered for this long. Tags at the edge of the range answer only now and then. */
-const STILL = 4000
+/** The choice "Handheld" in the list of readers. */
+const BY_HAND = 'handheld'
 /**
- * Tags from an attached reader, a handheld or a file. With `onFrom`, the screen is told which: the id of the reader, or nothing for the others.
- * `onAgain` is for a screen that forgets the last scan when a new one starts. The others go on with what they have.
+ * Reads tags with an attached reader. Nothing is read before someone presses Start, and it goes on until they press Stop.
+ * With `onFrom`, the screen is told which reader it is: its id, or nothing for a handheld.
+ * `onStart` is for a screen that forgets something when a new scan starts. The others go on with what they have.
+ * `first` is the reader to begin with, for a screen that reads one item after another.
  */
-export function TagReader({ storeId, onTags, onFrom, onAgain }: { storeId: string; onTags: (epcs: string[]) => void; onFrom?: (from: string) => void; onAgain?: () => void }) {
-  const { data: readers, reload } = useApi<Reader[]>('/rfid/readers')
+export function TagReader({ storeId, onTags, onFrom, onStart, first }: { storeId: string; onTags: (epcs: string[]) => void; onFrom?: (from: string) => void; onStart?: () => void; first?: string }) {
+  const { stores } = useSession()
+  const { data: readers } = useApi<Reader[]>('/rfid/readers')
   const mine = placesToRead((readers ?? []).filter((r) => r.active && r.storeId === storeId))
-  const [from, setFrom] = useState('')
-  const place = mine.find((p) => p.key === from)
-  const reader = place && readers?.find((r) => r.id === place.id)
+  const away = mine.length ? [] : (readers ?? []).filter((r) => r.active && r.storeId !== storeId && placesToRead([r]).length)
+  const [chosen, setChosen] = useState(first ?? '')
+  // The one that was chosen, as long as it is there. Else the first, so a shop with one reader has nothing to choose.
+  const place = chosen === BY_HAND ? undefined : mine.find((p) => p.key === chosen) ?? mine[0]
+  const from = place?.key ?? ''
   const [text, setText] = useState('')
   const [bad, setBad] = useState('')
   const run = useTry()
@@ -205,51 +221,36 @@ export function TagReader({ storeId, onTags, onFrom, onAgain }: { storeId: strin
   send.current = onTags
   const tell = useRef(onFrom)
   tell.current = onFrom
-  // A reader of another store, or one that was switched off, is not on the list any more.
-  const gone = !!from && !!readers && !reader
-  useEffect(() => { if (gone) setFrom('') }, [gone])
   useEffect(() => tell.current?.(from), [from])
-  // Each turn is one scan. It starts at nothing, so the same tags give the same number every time.
-  const [turn, setTurn] = useState(0)
-  const [scan, setScan] = useState<'on' | 'range' | 'done'>('done')
-  const [found, setFound] = useState(0)
+  // Each scan starts at nothing, so the same tags give the same number every time. Null before the first one.
+  const [on, setOn] = useState(false)
+  const [found, setFound] = useState<number | null>(null)
   const [trouble, setTrouble] = useState('')
-  const halt = useRef(() => {})
   useEffect(() => {
-    if (!from) return
-    let on = true, began: number | null = null, last = performance.now()
+    if (!on || !from) return
+    let live = true, began: number | null = null
     const told = new Set<string>(), [id, antenna] = from.split('/')
     const look = async () => {
       try {
         const r = await api<{ at: number; reads: { epc: string }[]; state: { kind: string; text: string } | null }>(`/rfid/readers/${id}/reads` + query({ from: began, antenna }))
-        if (!on) return
+        if (!live) return
         began ??= r.at
         setTrouble(r.state && r.state.kind !== 'on' ? r.state.text : '')
         const fresh = r.reads.map((x) => x.epc).filter((e) => !told.has(e))
         if (fresh.length) {
           if (!told.size) beep() // once for the whole scan
           fresh.forEach((e) => told.add(e))
-          last = performance.now()
           setFound(told.size)
           send.current(fresh)
-        } else if (told.size && performance.now() - last > STILL) { halt.current(); return }
+        }
       } catch { /* the next look may work */ }
-      if (on) timer = setTimeout(look, 200)
+      if (live) timer = setTimeout(look, 200)
     }
     let timer = setTimeout(look, 0)
-    halt.current = () => { on = false; clearTimeout(timer); setScan('done') }
-    return () => { on = false; clearTimeout(timer) }
-  }, [from, turn])
-  const start = () => { setScan('on'); setFound(0); setTrouble('') }
-  const again = () => { onAgain?.(); start(); setTurn((n) => n + 1) }
-  const setRange = (p: string) => void run(async () => {
-    halt.current(); setScan('range')
-    try { await api(`/rfid/readers/${reader!.id}/range`, { body: { power: Number(p), antenna: place!.antenna } }) } catch (e) { setScan('done'); throw e }
-    reload()
-    // The reader is connected afresh with the new range. What it heard before that does not count.
-    await new Promise((r) => setTimeout(r, 900))
-    again()
-  })
+    return () => { live = false; clearTimeout(timer) }
+  }, [on, from])
+  const start = () => { onStart?.(); setFound(0); setTrouble(''); setOn(true) }
+  const choose = (key: string) => { setOn(false); setFound(null); setBad(''); setChosen(key) }
   const enter = (s: string) => {
     const parts = s.split(/[\s,;]+/).filter(Boolean)
     const good = parts.map(cleanEpc).filter((e): e is string => !!e)
@@ -262,19 +263,24 @@ export function TagReader({ storeId, onTags, onFrom, onAgain }: { storeId: strin
     setBad(epcs.length ? '' : `There are no EPCs in ${f.name}. Save the list from the handheld as a CSV or text file.`)
     if (epcs.length) onTags(epcs)
   }
+  const other = away.length > 0 && `“${away[0].name}” is at ${stores.find((s) => s.id === away[0].storeId)?.name ?? 'another store'}. To read with it, choose that store.`
+  if (readers && !mine.length && !HANDHELD) return <Notice kind="warn">{other || 'No RFID reader is set up here. An admin adds one in Admin, RFID readers.'}</Notice>
+  const byHand = HANDHELD && !!readers && !place
   return (
     <div className="stack tight">
       <div className="row wrap">
-        <select className="input" style={{ width: 'auto' }} aria-label="Where tags come from" value={from} onChange={(e) => { start(); setFrom(e.target.value); setBad('') }}><option value="">Handheld (Chainway C72 or any other)</option>{mine.map((p) => <option key={p.key} value={p.key}>Attached reader: {p.label}</option>)}</select>
-        {from ? <div className="row wrap">{trouble ? <span className="row" role="status"><i className="lamp off" />{trouble}</span>
-          : scan === 'range' ? <span className="row muted"><i className="lamp" />Setting the range…</span>
-          : scan === 'on' ? <span className="row"><i className="lamp on blink" />{found ? <span>Scanning… <b className="num">{plural(found, 'tag')}</b></span> : 'Scanning… Put the items near the reader.'}</span>
-          : <span className="row" role="status"><CircleCheck size={19} style={{ color: 'var(--green-ink)' }} aria-hidden /><span><b>Scan finished.</b> <span className="num">{found ? plural(found, 'tag') : 'No tags'}</span> found.</span></span>}
-          {scan === 'on' ? <Btn size="small" onClick={() => halt.current()}>Stop</Btn> : scan === 'done' && <Btn size="small" icon={<RotateCcw size={15} />} onClick={again}>{onAgain ? 'Scan again' : 'Scan more'}</Btn>}</div>
-          : <div className="search grow" style={{ minWidth: 200 }}><Nfc size={17} aria-hidden /><input className="input" aria-label="Tag" autoComplete="off" spellCheck={false} placeholder="Click here, then read the tags" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); enter(text) } }} onPaste={(e) => { const t = e.clipboardData.getData('text'); if (/[\s,;]/.test(t.trim())) { e.preventDefault(); enter(t) } }} /></div>}
-        {!from && <><label className="btn" htmlFor={file} title="A list of EPCs saved on the handheld, as a CSV or text file"><FileUp size={17} />Upload a file</label><input id={file} type="file" accept=".csv,.txt,text/csv,text/plain" className="sr" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(() => upload(f)) }} /></>}
+        {mine.length + (HANDHELD ? 1 : 0) > 1 ? <select className="input" style={{ width: 'auto' }} aria-label="Reader" value={place ? place.key : BY_HAND} onChange={(e) => choose(e.target.value)}>{mine.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}{HANDHELD && <option value={BY_HAND}>Handheld (Chainway C72 or any other)</option>}</select>
+          : place && <span className="row strong"><Nfc size={18} aria-hidden />{place.label}</span>}
+        {place && <>
+          {on ? <Btn icon={<Square size={15} />} onClick={() => setOn(false)}>Stop</Btn> : <Btn look="primary" icon={<Play size={16} />} data-first={first !== undefined ? '' : undefined} onClick={start}>Start</Btn>}
+          {on ? trouble ? <span className="row" role="status"><i className="lamp off" />{trouble}</span> : <span className="row"><i className="lamp on blink" /><span>Reading… <b className="num">{plural(found ?? 0, 'tag')}</b></span></span>
+            : found === null ? <span className="muted">Press Start to read.</span>
+            : <span className="row" role="status"><CircleCheck size={19} style={{ color: 'var(--green-ink)' }} aria-hidden /><span><b>Stopped.</b> <span className="num">{found ? plural(found, 'tag') : 'No tags'}</span> read.</span></span>}</>}
+        {byHand && <><div className="search grow" style={{ minWidth: 255 }}><Nfc size={17} aria-hidden /><input className="input" autoFocus={first !== undefined} data-first={first !== undefined ? '' : undefined} aria-label="Tag" autoComplete="off" spellCheck={false} placeholder="Click here, then read the tags" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); enter(text) } }} onPaste={(e) => { const t = e.clipboardData.getData('text'); if (/[\s,;]/.test(t.trim())) { e.preventDefault(); enter(t) } }} /></div>
+          <label className="btn" htmlFor={file} title="A list of EPCs saved on the handheld, as a CSV or text file"><FileUp size={17} />Upload a file</label><input id={file} type="file" accept=".csv,.txt,text/csv,text/plain" className="sr" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(() => upload(f)) }} /></>}
       </div>
-      {reader?.address && <div className="row wrap"><span className="label">Reading range</span><Seg label="Reading range" value={String(place!.power)} options={ranges.map(([p]) => [p, rangeName(Number(p))])} onChange={setRange} /><span className="small muted">{ranges.some(([p]) => Number(p) === place!.power) ? 'More dBm reads from further away. Choose Near if it also reads other boxes.' : place!.power ? `Now at ${rangeName(place!.power)}.` : 'Now as the reader itself is set.'}</span></div>}
+      {byHand && <span className="small muted">The file is a TXT or CSV with one EPC on each line, such as <span className="mono">E28011700000020AD0021001</span>.</span>}
+      {byHand && other && <span className="small muted">{other}</span>}
       {bad && <span className="small" style={{ color: 'var(--red-ink)' }}>{bad}</span>}
     </div>
   )
@@ -426,7 +432,7 @@ function TransferDetail({ t, onClose, onDone }: { t: Transfer; onClose: () => vo
 
 // ---------- RFID ----------
 
-type View = 'overview' | 'tags' | 'readers' | 'alerts'
+type View = 'overview' | 'tags' | 'alerts'
 export const statusTag = (s: string) => <Tag kind={s === 'in-stock' ? 'good' : s === 'missing' ? 'warn' : s === 'retired' ? '' : 'info'}>{{ 'in-stock': 'In stock', sold: 'Sold', missing: 'Missing', retired: 'Retired', 'in-transit': 'On the way' }[s] ?? s}</Tag>
 const purpose: Record<string, string> = { till: 'At a till', stock: 'Stock desk (admin)', shelf: 'Shelf', trolley: 'Trolley', door: 'Gate alarm' }
 const purposeHelp: Record<string, string> = {
@@ -447,8 +453,8 @@ export function Rfid() {
   return (
     <>
       <div className="page-head"><div><h1>RFID</h1><p>Each piece has its own EPC. Flag 1 is on the shelf, 0 is picked by a customer, 2 is sold and paid.</p></div><div className="row wrap"><Btn icon={<Search size={17} />} onClick={() => setLink('look')}>Check tags</Btn>{can('rfid') && <><Btn onClick={() => setLink('link')}>Link tags to stock you have</Btn>{can('stock') && <Btn look="primary" icon={<Nfc size={18} />} onClick={() => setLink('add')}>Add stock with tags</Btn>}</>}</div></div>
-      <div><Seg label="RFID section" value={view} onChange={(v) => setParams(v === 'overview' ? {} : { view: v })} options={[['overview', 'Overview'], ['tags', 'EPC list'], ['readers', 'Readers'], ['alerts', 'Door alarms']]} /></div>
-      <div key={tick + (params.get('flag') ?? '')} className="stack wide">{view === 'tags' ? <TagList /> : view === 'readers' ? <Readers /> : view === 'alerts' ? <Alerts /> : <Overview />}</div>
+      <div><Seg label="RFID section" value={view} onChange={(v) => setParams(v === 'overview' ? {} : { view: v })} options={[['overview', 'Overview'], ['tags', 'EPC list'], ['alerts', 'Door alarms']]} /></div>
+      <div key={tick + (params.get('flag') ?? '')} className="stack wide">{view === 'tags' ? <TagList /> : view === 'alerts' ? <Alerts /> : <Overview />}</div>
       {link === 'look' && <CheckTags onClose={() => setLink(null)} />}
       {(link === 'add' || link === 'link') && <LinkDialog add={link === 'add'} onClose={() => { setLink(null); setTick(tick + 1) }} />}
     </>
@@ -556,10 +562,9 @@ export function nextAddress(taken: string[]) {
 export function freeName(name: string, taken: string[]) {
   for (let n = 1; ; n++) { const x = n === 1 ? name : `${name} ${n}`; if (!taken.includes(x)) return x }
 }
-/** Transmitting power in dBm, from the lowest to the highest a D2184B has. */
-const ranges: [string, string][] = [['20', 'Near'], ['26', 'Medium'], ['33', 'Far']]
-/** Always with the number, because that is what the reader is really set to: "Near, 20 dBm", or "30 dBm" for one without a name. */
-export const rangeName = (dbm: number) => { const name = ranges.find(([p]) => Number(p) === dbm)?.[1]; return name ? `${name}, ${dbm} dBm` : `${dbm} dBm` }
+/** Every power a D2184B can be set to, in dBm. */
+export const POWERS = Array.from({ length: 31 }, (_, i) => 3 + i)
+export const rangeName = (dbm: number) => `${dbm} dBm`
 const FACTORY = '192.168.0.178:4001' // the address a D2184B has when it is new
 /** The device itself and how it is set. The reader does not tell its model. The shop has the D2184B, so that is the name shown. */
 export function deviceOf(r: Pick<Reader, 'address' | 'antennas' | 'power'> & { model?: string; jobs?: Job[] }): [string, string] {
@@ -603,9 +608,9 @@ function Antennas({ jobs, count, cable, tills, others, off, onChange }: { jobs: 
               {tills.length > 0 && <optgroup label="Counters">{tills.map((t) => <option key={t.id} value={'till:' + t.id}>{t.name}</option>)}</optgroup>}
               {others.map((o) => <optgroup key={o.store} label={`For these, change Store to ${o.store}`}><option disabled>{o.tills}</option></optgroup>)}
               <optgroup label="Other places">{Object.entries(purpose).filter(([k]) => k !== 'till' && (k !== 'shelf' || cable)).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</optgroup></select>
-            {cable && j && <select className="input" aria-label={`Range of antenna ${n}`} value={j.power} onChange={(e) => onChange(ranged(jobs.map((x) => (x.number === n ? { ...x, power: Number(e.target.value) } : x))))}>{j.power === 0 && <option value={0}>As the reader is set</option>}{Array.from({ length: 14 }, (_, i) => 20 + i).map((p) => <option key={p} value={p}>{rangeName(p)}</option>)}</select>}
+            {cable && j && <select className="input" aria-label={`Range of antenna ${n}`} value={j.power} onChange={(e) => onChange(ranged(jobs.map((x) => (x.number === n ? { ...x, power: Number(e.target.value) } : x))))}>{j.power === 0 && <option value={0}>As the reader is set</option>}{POWERS.map((p) => <option key={p} value={p}>{rangeName(p)}</option>)}</select>}
             {off.includes(n) && j && <span className="small" style={{ color: 'var(--red-ink)' }}>Nothing is plugged into this port.</span>}</div>) })}
-    </div>{[...new Set(jobs.map((j) => j.purpose))].map((p) => <p key={p} className="small muted">{purposeHelp[p]}</p>)}</fieldset>
+    </div>{cable && jobs.length > 0 && <p className="small muted">Range: 3 to 33 dBm. More reads from further away. A counter usually has 20.</p>}{[...new Set(jobs.map((j) => j.purpose))].map((p) => <p key={p} className="small muted">{purposeHelp[p]}</p>)}</fieldset>
   )
 }
 
@@ -620,7 +625,7 @@ function Connection({ r, way, taken, put, onFound }: { r: Partial<Reader>; way: 
       <Field label="Reader"><select value={way} onChange={(e) => choose(e.target.value as Way)}>{Object.entries(ways).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></Field>
       {way === 'u300' && <Field label="Antennas on this U300"><select value={r.model} onChange={(e) => put({ model: e.target.value, jobs: (r.jobs ?? []).filter((j) => j.number <= sockets(way, e.target.value)) })}><option value="U300">8 antennas</option><option value="U300-4">4 antennas</option></select></Field>}
       {!cabled(way) ? <p className="small muted">{way === 'u300' ? 'This system does not read a U300 over the cable yet. A program on the U300 must send what it reads. You get the key for it when you save.' : 'The reader must send what it reads. You get the key for it when you save.'}</p> : <>
-        {way === 'net' && !r.id && taken.length > 0 && <Notice kind="info">Two readers cannot have the same address, and a new D2184B always has {FACTORY.split(':')[0]}. Change it with the maker's program first, for example to the one below.</Notice>}
+        {way === 'net' && !r.id && taken.length > 0 && <Notice kind="info">Two readers cannot have the same address, and a new D2184B always has {FACTORY.split(':')[0]}. Plug in only the new one, open http://{FACTORY.split(':')[0]} in the browser and change its IP address, for example to the one below. Then switch it off and on.</Notice>}
         <Field label={way === 'net' ? 'Address' : 'Serial port'} help={way === 'net' ? `A new reader has ${FACTORY}. This computer must be on the same network.` : 'In Windows, Device Manager shows it under Ports.'}>
           <input className="mono" autoComplete="off" spellCheck={false} value={r.address ?? ''} onChange={(e) => { put({ address: e.target.value.trim() }); setAnswer(null) }} /></Field>
         <div><Btn icon={<PlugZap size={17} />} disabled={!r.address} onClick={() => run(async () => { setAnswer(null); setAnswer(await api('/rfid/readers/test', { body: { address: r.address }, timeout: 40000 })) })}>Test the connection</Btn></div>
@@ -659,7 +664,7 @@ const kinds: [Way, string, string][] = [
 
 /** For Admin: all readers and antennas of the shop on one page. */
 export function AntennaAdmin() {
-  return <><div className="page-head"><div><h1>Antennas</h1><p>Every counter, the stock desk and the gate need an antenna. When all are in use, connect another reader.</p></div></div><div className="stack wide"><Readers /></div></>
+  return <><div className="page-head"><div><h1>RFID readers</h1><p>Every counter, the stock desk and the gate need an antenna. When all are in use, connect another reader.</p></div></div><div className="stack wide"><Readers /></div></>
 }
 
 /** The readers a page for one store leaves out, by store. Nobody should think that a reader is gone. */
@@ -698,15 +703,15 @@ function Readers() {
   return (
     <>
       {elsewhere.length > 0 && <Notice kind="info"><div className="row between wrap"><span>You see only {stores.find((s) => s.id === store)?.name}. {elsewhere.map((e) => `${e.names} ${e.many ? 'are' : 'is'} at ${e.store}.`).join(' ')}</span><Btn size="small" onClick={() => setStore('')}>Show all stores</Btn></div></Notice>}
-      {list && <Sockets here={store ? stores.find((s) => s.id === store)?.name : undefined} readers={list} onOpen={can('rfid') ? open : undefined} onAdd={can('rfid') ? () => setChoosing(true) : undefined} onRemove={can('rfid') ? setGone : undefined} />}
+      {list && <Sockets here={store ? stores.find((s) => s.id === store)?.name : undefined} readers={list} onOpen={can('settings') ? open : undefined} onAdd={can('settings') ? () => setChoosing(true) : undefined} onRemove={can('settings') ? setGone : undefined} />}
       {choosing && <Modal title="Connect another device" width={520} onClose={() => setChoosing(false)}><div className="pick">{kinds.map(([w, name, text]) => <button key={w} type="button" onClick={() => add(w)}><i><Nfc size={24} /></i><span><b>{name}</b><small>{text}</small></span><ArrowRight size={18} /></button>)}</div></Modal>}
-      <section className="card"><Table what={['reader', 'readers']} rows={list} loading={loading && !data} error={error} rowKey={(r) => r.id} onRow={can('rfid') ? open : undefined} off={(r) => !r.active} empty={<Empty icon={<Nfc size={34} strokeWidth={1.5} />}>{elsewhere.length ? 'No readers at this store.' : 'No readers yet.'} A Chainway C72 is not added here. Press Connect a C72 instead.</Empty>} cols={[
+      <section className="card"><Table what={['reader', 'readers']} rows={list} loading={loading && !data} error={error} rowKey={(r) => r.id} onRow={can('settings') ? open : undefined} off={(r) => !r.active} empty={<Empty icon={<Nfc size={34} strokeWidth={1.5} />}>{elsewhere.length ? 'No readers at this store.' : 'No readers yet.'}{HANDHELD && ' A Chainway C72 is not added here. Press Connect a C72 instead.'}</Empty>} cols={[
         { head: 'Reader', cell: (r) => <><span className="strong">{r.name}</span><div className="sub">{stores.find((s) => s.id === r.storeId)?.name}</div></> },
         { head: 'Device', cell: (r) => { const [device, how] = deviceOf(r); return <><span className="strong">{device}</span><div className="sub">{how}</div></> } }, { head: 'Antennas for', cell: (r) => { const names = [...new Set(r.jobs.map(jobName))]; return <span className="wrap-text">{names.join(', ')}</span> } },
         { head: 'Connection', cell: (r) => { const life = lifeOf(r); return <><div className="row tight">{life && <Tag kind={life.kind}>{life.text}</Tag>}<span className={r.address ? 'mono small' : 'muted'}>{r.address || 'Sends by itself'}</span></div>{life?.note && <div className="sub wrap-text">{life.note}</div>}</> } },
-        { head: 'Last read', cell: (r) => (r.lastSeenAt ? <span title={dateTime(r.lastSeenAt, zone)}>{ago(r.lastSeenAt)}</span> : 'Never') }, { head: '', cell: (r) => !r.active && <Tag>Off</Tag> }, ...(can('rfid') ? [{ head: '', n: true, cell: (r: Reader) => (!r.address ? <Btn size="small" onClick={() => setRenew(r)}>New key</Btn> : r.siren > 0 && r.active && <Btn size="small" icon={<Siren size={15} />} onClick={() => run(async () => { say((await api<{ text: string }>(`/rfid/readers/${r.id}/siren`, { method: 'POST' })).text) })}>Test the alarm</Btn>) }] : [])]} /></section>
+        { head: 'Last read', cell: (r) => (r.lastSeenAt ? <span title={dateTime(r.lastSeenAt, zone)}>{ago(r.lastSeenAt)}</span> : 'Never') }, { head: '', cell: (r) => !r.active && <Tag>Off</Tag> }, ...(can('settings') ? [{ head: '', n: true, cell: (r: Reader) => (!r.address ? <Btn size="small" onClick={() => setRenew(r)}>New key</Btn> : r.siren > 0 && r.active && <Btn size="small" icon={<Siren size={15} />} onClick={() => run(async () => { say((await api<{ text: string }>(`/rfid/readers/${r.id}/siren`, { method: 'POST' })).text) })}>Test the alarm</Btn>) }] : [])]} /></section>
       {antennas.length > 0 && <section className="card"><header><h2>Who has which antenna</h2><span className="muted">{plural(antennas.length, 'antenna')} on {plural(new Set(antennas.map((a) => a.r.id)).size, 'reader')}</span></header>
-        <Table rows={antennas} loading={false} error="" empty="" rowKey={(a) => a.r.id + a.number} onRow={can('rfid') ? (a) => open(a.r) : undefined} cols={[
+        <Table rows={antennas} loading={false} error="" empty="" rowKey={(a) => a.r.id + a.number} onRow={can('settings') ? (a) => open(a.r) : undefined} cols={[
           { head: 'Antenna', cell: (a) => <b className="num">{a.number}</b> }, { head: 'Reader', cell: (a) => <>{a.r.name}<div className="sub">{deviceOf(a.r)[0]}</div></> },
           { head: 'Counter', cell: (a) => <span className="strong">{jobName(a)}</span> },
           { head: 'Used now by', cell: (a) => (a.purpose === 'till' ? tills?.find((t) => t.id === a.tillId)?.openShift ?? <span className="muted">Nobody, the till is closed</span> : a.purpose === 'stock' ? 'Admin and stock keeper' : a.purpose === 'door' ? sirenText(a.r.siren) : '') },
@@ -842,7 +847,7 @@ function CheckTags({ onClose }: { onClose: () => void }) {
         <StoreField value={storeId} onChange={setStoreId} />
         {item ? <div className="row between"><div><span className="label">They should all be</span><div className="strong">{itemName(item)} <span className="mono muted">{item.sku}</span></div></div><Btn size="small" onClick={() => setItem(null)}>Any item</Btn></div>
           : <div className="field"><span>Which item should they be? (optional)</span><ItemPicker storeId={storeId} onPick={setItem} /></div>}
-        <TagReader storeId={storeId} onTags={read} onFrom={(f) => { setFrom(f); again() }} onAgain={again} />
+        <TagReader storeId={storeId} onTags={read} onFrom={(f) => { setFrom(f); again() }} onStart={again} />
         {list.length === 0 && !from && <Empty icon={<Nfc size={34} strokeWidth={1.5} />}>No tags read yet.</Empty>}
         {item && list.length > 0 && (off ? <Notice kind="bad">{`${plural(off, 'tag is', 'tags are')} not ${itemName(item)}.`}</Notice> : <Notice kind="good">{list.length === 1 ? `It is ${itemName(item)}.` : `All ${count(list.length)} are ${itemName(item)}.`}</Notice>)}
         {list.length > 0 && <section className="card"><Table what={['item', 'items']} rows={[...skus.values()].sort((a, b) => b.n - a.n)} rowKey={(r) => r.id} empty="" cols={[{ head: 'SKU', cell: (r) => <span className="mono">{r.sku}</span> }, { head: 'Item', cell: (r) => <>{r.name} {r.wrong && <Tag kind="bad">Wrong item</Tag>}</> }, { head: 'Tags', n: true, cell: (r) => <b>{count(r.n)}</b> }]} /></section>}

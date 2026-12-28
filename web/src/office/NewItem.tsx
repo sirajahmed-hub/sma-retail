@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { Calculator, CircleHelp, Trash2, Hash } from 'lucide-react'
-import { api, messageOf, query, useApi } from '../lib/api'
+import { Calculator, CircleHelp, Trash2 } from 'lucide-react'
+import { api, messageOf, useApi } from '../lib/api'
+import { cleanEpc } from '../lib/epc'
 import { money, percent, plural, qty as showQty } from '../lib/format'
-import { Btn, Check, Field, FormModal, ItemPicker, itemName, Modal, MoneyBox, Notice, PercentBox, QtyBox, useToast, useTry } from '../lib/ui'
+import { MOST, piecesIn, tagsMissing, type PieceRow, type Source } from '../lib/pieces'
+import { Btn, Check, Field, FormModal, ItemPicker, itemName, Modal, MoneyBox, Notice, QtyBox, useToast } from '../lib/ui'
 import { CategorySelect, type Category } from './category'
-import { calc, itemBody, itemProblem, marginOf, newItem, newSize, priceFor, TYPES, typeOf, type ItemForm, type SizeForm } from './item'
+import { calc, itemBody, itemProblem, marginOf, newItem, newSize, TYPES, typeOf, type ItemForm, type SizeForm } from './item'
+import { PieceRows } from './Pieces'
 import { StoreField, useOneStore, useSession } from './session'
 
 export type Rate = { id: string; name: string; rateBp: number; number: number; active: boolean }
@@ -26,17 +29,18 @@ export function NewItem({ first, onClose, onSaved }: { first?: ItemForm; onClose
   const { data: kinds } = useApi<string[]>('/sub-categories')
   const [f, set] = useState<ItemForm>(() => first ?? newItem())
   const [type, setType] = useState(() => (first ? typeOf({ ...first, sizes: first.variants.length }) : 'STOCK'))
-  const [margin, setMargin] = useState<number | null>(null)
+  const [margin, setMargin] = useState(false) // whether to show it
   const [sizes, setSizes] = useState('')
   const [colours, setColours] = useState('')
-  const [epcs, setEpcs] = useState(true)
+  const [from, setFrom] = useState<Source>('read')
+  const [tags, setTags] = useState<Record<string, PieceRow[]>>({}) // the pieces of each size
+  const [reading, setReading] = useState('')
   const [storeId, setStoreId] = useOneStore()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState('')
   const [open, setOpen] = useState<'calc' | 'help' | 'dept' | null>(null)
   const form = useRef<HTMLFormElement>(null)
-  const run = useTry()
   const say = useToast()
   const put = (p: Partial<ItemForm>) => { set((x) => ({ ...x, ...p })); setError('') }
   const taxBp = useTaxInside(f.taxRateId)
@@ -46,20 +50,16 @@ export function NewItem({ first, onClose, onSaved }: { first?: ItemForm; onClose
   const made = marginOf(v.price, v.cost, taxBp)
   const mayStock = goods && can('stock'), stock = mayStock && !f.trackExpiry && !f.serialized
   const counted = f.variants.reduce((n, x) => n + (x.inStock ?? 0), 0)
-  const each = stock && !f.soldByWeight && epcs && counted > 0
+  // Every piece that is entered needs its EPC.
+  const lots = stock ? f.variants.map((x) => ({ x, n: piecesIn(x.inStock, f.soldByWeight) })).filter((l) => l.n > 0) : []
+  const lot = lots.find((l) => l.x.key === reading) ?? lots[0]
+  const unread = (l: (typeof lots)[number]) => tagsMissing(tags[l.x.key] ?? [], l.n, from)
+  const sizeName = (x: SizeForm) => x.label.trim() || 'This item'
   // The usual choices are made already: the first department, and the tax most items have.
   useEffect(() => { if (categories?.[0] && !f.categoryId) set((x) => ({ ...x, categoryId: x.categoryId || categories[0].id })) }, [categories, f.categoryId])
   useEffect(() => { const usual = rates?.filter((r) => r.active).sort((a, b) => a.number - b.number || b.rateBp - a.rateBp)[0]; if (usual && !f.taxRateId) set((x) => ({ ...x, taxRateId: x.taxRateId || usual.id })) }, [rates, f.taxRateId])
 
   const choose = (t: string) => { setType(t); put({ ...TYPES.find(([k]) => k === t)![2], contents: [], variants: t === 'MATRIX' ? f.variants : [f.variants[0]] }) }
-  const ask = () => api<{ code: string; marginBp: number | null }>('/inventory/suggest' + query({ name: f.name, categoryId: f.categoryId, storeId }))
-  const code = () => run(async () => { putV({ sku: (await ask()).code }) })
-  const price = () => run(async () => {
-    if (!v.cost) throw new Error('Type the cost first. The price is worked out from it.')
-    if (taxBp === null) throw new Error('Choose the tax first. The price has to cover it.')
-    const bp = margin ?? (await ask()).marginBp ?? 2500
-    setMargin(bp); putV({ price: priceFor(v.cost, bp, taxBp) })
-  })
   // "S, M, L" and "Red, Blue" make six lines, each with its own SKU.
   const build = () => {
     const list = (t: string) => t.split(',').map((x) => x.trim()).filter(Boolean)
@@ -73,14 +73,18 @@ export function NewItem({ first, onClose, onSaved }: { first?: ItemForm; onClose
     if (busy) return
     const wrong = itemProblem(f) || (matrix && f.variants.some((x) => !x.label.trim()) ? 'Make the sizes and colours first.' : '')
     if (wrong) { setError(wrong); return }
+    if (stock && !f.soldByWeight && f.variants.some((x) => x.inStock && x.inStock % 1000)) { setError('Type a whole number of pieces, so each one can have its EPC.'); return }
+    const big = lots.find((l) => l.n > MOST), left = lots.find((l) => unread(l) > 0)
+    if (big) { setError(`At most ${showQty(MOST * 1000)} pieces go in at a time. Save it with fewer, then press “Add stock” for the rest.`); return }
+    if (left) { setReading(left.x.key); setError(`${sizeName(left.x)} needs the EPC of each piece. ${plural(unread(left), 'piece')} not read yet.`); return }
     setBusy(true); setError('')
     try {
-      const r = await api<{ epcs: number }>('/products', { body: { ...itemBody({ ...f, variants: f.variants.map((x) => ({ ...x, inStock: stock ? x.inStock : null })) }), trackRfid: f.trackRfid && !f.soldByWeight && goods, giveEpcs: each, stockStoreId: counted && stock ? storeId : null } })
+      const r = await api<{ epcs: number }>('/products', { body: { ...itemBody({ ...f, variants: f.variants.map((x) => ({ ...x, inStock: stock ? x.inStock : null, tags: lots.some((l) => l.x === x) ? (tags[x.key] ?? []).map((r) => cleanEpc(r.epc) ?? r.epc.trim()).filter(Boolean) : undefined })) }), trackRfid: f.trackRfid && !f.soldByWeight && goods, giveEpcs: from === 'give' && lots.length > 0, stockStoreId: counted && stock ? storeId : null } })
       const text = `${f.name.trim()} was added${r.epcs ? `, and each piece has its own EPC (${plural(r.epcs, 'EPC')})` : ''}.`
       setDone(text); onSaved(f.name.trim())
       // Ready for the next one, with the same department, tax and supplier.
       set({ ...newItem(), categoryId: f.categoryId, subCategory: f.subCategory, taxRateId: f.taxRateId, suppliers: f.suppliers.map((s) => ({ ...s, code: '' })) })
-      setType('STOCK'); setMargin(null); setSizes(''); setColours('')
+      setType('STOCK'); setMargin(false); setSizes(''); setColours(''); setTags({}); setReading('')
       form.current?.querySelector<HTMLElement>('[data-first]')?.focus()
     } catch (e) { setError(messageOf(e)) } finally { setBusy(false) }
   }
@@ -89,28 +93,31 @@ export function NewItem({ first, onClose, onSaved }: { first?: ItemForm; onClose
       <form ref={form} className="stack new-item" noValidate onSubmit={(e) => { e.preventDefault(); void save() }}>
         {done && <Notice kind="good">{done} You can enter the next item now.</Notice>}
         <div className="need">
-          <label htmlFor="ni-code">SKU</label><div className="row"><input id="ni-code" data-first="" className="input mono" maxLength={40} autoComplete="off" spellCheck={false} placeholder="Type it or scan the barcode" value={v.sku} onChange={(e) => putV({ sku: e.target.value.toUpperCase() })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('ni-name')?.focus() } }} /><Btn icon={<Hash size={16} />} onClick={code}>Suggest A SKU</Btn></div>
+          <label htmlFor="ni-code">SKU</label><input id="ni-code" data-first="" className="input mono" maxLength={40} autoComplete="off" spellCheck={false} placeholder="Example: SAB-SHAMI-720" aria-describedby="ni-code-how" value={v.sku} onChange={(e) => putV({ sku: e.target.value.toUpperCase() })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('ni-name')?.focus() } }} />
+          <span className="muted small how" id="ni-code-how">Brand, item and size, with a dash between them. Usually 8 to 15 letters and numbers, at most 40.</span>
           <label htmlFor="ni-name">Description</label><input id="ni-name" className="input" maxLength={120} value={f.name} onChange={(e) => put({ name: e.target.value })} />
-          <label htmlFor="ni-price">Regular Price</label><div className="row"><MoneyBox id="ni-price" value={v.price} onChange={(p) => putV({ price: p })} style={{ maxWidth: 160 }} /><Btn square aria-label="Calculator" title="Calculator" icon={<Calculator size={18} />} onClick={() => setOpen('calc')} /><Btn icon={<Hash size={16} />} onClick={price}>Suggest A Price</Btn></div>
-          <label htmlFor="ni-stock">Qty In Stock</label>{stock ? <div className="row wrap">{matrix && f.variants.length > 1 ? <span className="num">{showQty(counted)} in all sizes</span> : <QtyBox id="ni-stock" placeholder="0" value={v.inStock} onChange={(n) => putV({ inStock: n })} style={{ maxWidth: 160 }} />}{!f.soldByWeight && <Check checked={epcs} onChange={setEpcs}>Give each piece its own EPC (RFID)</Check>}</div>
+          <label htmlFor="ni-price">Regular Price</label><div className="row"><MoneyBox id="ni-price" value={v.price} onChange={(p) => putV({ price: p })} style={{ maxWidth: 160 }} /><Btn square aria-label="Calculator" title="Calculator" icon={<Calculator size={18} />} onClick={() => setOpen('calc')} /></div>
+          <label htmlFor="ni-stock">Qty In Stock</label>{stock ? <div className="row wrap">{matrix && f.variants.length > 1 ? <span className="num">{showQty(counted)} in all sizes</span> : <QtyBox id="ni-stock" placeholder="0" value={v.inStock} onChange={(n) => putV({ inStock: n })} style={{ maxWidth: 160 }} />}{!f.soldByWeight && !lots.length && <span className="muted small">Each piece needs its EPC. The box to read them opens here.</span>}</div>
             : <span className="muted small">{!goods ? 'It has no stock to count.' : f.serialized ? 'Save it first. Then press “Add stock” and scan the serial numbers.' : f.trackExpiry ? 'Save it first. Then press “Add stock” and type the expiry date.' : 'Someone who may add stock enters it.'}</span>}
         </div>
-        <p className="muted small">These four fields are the minimum. If the item already has a barcode label, scan it instead of typing the SKU. Without a SKU the system makes one.</p>
-        {each && counted % 1000 === 0 && <Notice>{`When you save, ${plural(counted / 1000, 'piece')} will get ${counted === 1000 ? 'its' : 'their'} own EPC.`}</Notice>}
+        <p className="muted small">These four fields are the minimum. If the pack has a barcode, scan it into Barcode below. Without a SKU the system makes one.</p>
         {counted > 0 && stock && <StoreField label="Which store has this stock?" value={storeId} onChange={setStoreId} />}
+        {lot && <div className="card pad stack tight">
+          {lots.length > 1 && <Field label="Which size are you reading?"><select value={lot.x.key} onChange={(e) => setReading(e.target.value)}>{lots.map((l) => <option key={l.x.key} value={l.x.key}>{`${sizeName(l.x)}: ${from === 'read' ? `${l.n - unread(l)} of ${l.n} read` : plural(l.n, 'piece')}`}</option>)}</select></Field>}
+          <PieceRows key={lot.x.key} must variantId="" storeId={storeId} n={lot.n} from={from} onFrom={setFrom} rows={tags[lot.x.key] ?? []} onRows={(r) => { setTags((t) => ({ ...t, [lot.x.key]: r })); setError('') }} /></div>}
 
         <div className="grid3">
           <Field label="Item Type"><select value={type} onChange={(e) => choose(e.target.value)}>{TYPES.map(([k, text]) => <option key={k} value={k}>{text}</option>)}</select></Field>
-          <div className="field"><span>Department</span><div className="row"><CategorySelect label="Department" value={f.categoryId} onChange={(categoryId) => put({ categoryId })} categories={categories} /><Btn size="small" onClick={() => setOpen('dept')}>New</Btn></div></div>
+          <div className="field dept-field"><span>Department</span><div className="row"><CategorySelect label="Department" value={f.categoryId} onChange={(categoryId) => put({ categoryId })} categories={categories} /><Btn onClick={() => setOpen('dept')}>New</Btn></div></div>
           <Field label="Category"><input list="ni-kinds" maxLength={60} value={f.subCategory} onChange={(e) => put({ subCategory: e.target.value })} /></Field>
           <Field label="Supplier"><select value={f.suppliers[0]?.supplierId ?? ''} onChange={(e) => { const s = suppliers?.find((x) => x.id === e.target.value); put({ suppliers: s ? [{ supplierId: s.id, name: s.name, code: '', cost: null }] : [] }) }}><option value="">None</option>{suppliers?.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
           <Field label="Taxable"><select value={f.taxRateId} onChange={(e) => put({ taxRateId: e.target.value })}><option value="">Choose</option>{rates?.filter((t) => t.active).map((t) => <option key={t.id} value={t.id}>{rateName(t)}</option>)}</select></Field>
           {!matrix && <Field label="Size"><input maxLength={60} value={v.label} onChange={(e) => putV({ label: e.target.value })} /></Field>}
           {!kit && <Field label="Cost Each"><MoneyBox value={v.cost} onChange={(cost) => putV({ cost })} /></Field>}
-          {!matrix && <Field label="Barcode" help="Only if it is not the same as the SKU."><input maxLength={60} value={v.barcode} onChange={(e) => putV({ barcode: e.target.value.trim() })} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }} /></Field>}
+          {!matrix && <Field label="Barcode" help="The number printed on the pack. Leave it empty if there is none."><input maxLength={60} placeholder="Ex: 8964001541226" value={v.barcode} onChange={(e) => putV({ barcode: e.target.value.trim() })} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }} /></Field>}
           {goods && <Field label="Location"><input maxLength={40} placeholder="Shelf or bin" value={v.bin} onChange={(e) => putV({ bin: e.target.value })} /></Field>}
           {!kit && <Field label="Unit"><input maxLength={12} value={f.unit} onChange={(e) => put({ unit: e.target.value })} /></Field>}
-          {!kit && <div className="field margin-field"><span>Gross Margin (%)</span><div className="row"><PercentBox aria-label="Gross margin" value={margin} onChange={setMargin} /><Btn size="small" disabled={made === null} onClick={() => { if (made! < 0) { setMargin(null); setError(taxBp ? `At this price you lose money. ${percent(taxBp)} of tax comes out of it, and what is left is less than the cost.` : 'At this price you lose money. It is less than the cost.') } else { setError(''); setMargin(made) } }}>Calculate Margin</Btn></div></div>}
+          {!kit && <div className="field margin-field"><span>Gross Margin (%)</span><div className="row"><input className="input num" readOnly aria-label="Gross margin" placeholder="Price and cost" value={margin && made !== null && made >= 0 ? percent(made) : ''} /><Btn size="small" disabled={made === null} onClick={() => { if (made! < 0) { setMargin(false); setError(taxBp ? `At this price you lose money. ${percent(taxBp)} of tax comes out of it, and what is left is less than the cost.` : 'At this price you lose money. It is less than the cost.') } else { setError(''); setMargin(true) } }}>Calculate Margin</Btn></div></div>}
         </div>
         <datalist id="ni-kinds">{kinds?.map((k) => <option key={k} value={k} />)}</datalist>
         {goods && <Check checked={f.trackExpiry} onChange={(trackExpiry) => put({ trackExpiry })}>It has an expiry date</Check>}
@@ -127,7 +134,7 @@ export function NewItem({ first, onClose, onSaved }: { first?: ItemForm; onClose
       </form>
       {open === 'calc' && <Calc first={v.price} onClose={() => setOpen(null)} onDone={(p) => { putV({ price: p }); setOpen(null) }} />}
       {open === 'dept' && <NewDepartment onClose={() => setOpen(null)} onDone={(id) => { newCategories(); put({ categoryId: id }) }} />}
-      {open === 'help' && <Modal title="Help" width={480} onClose={() => setOpen(null)} footer={<Btn look="primary" data-first="" onClick={() => setOpen(null)}>OK</Btn>}><div className="stack tight help-text"><p>Type or scan the <b>SKU</b>, the shop's own code for this item, such as TEA-GRN-25, then the <b>description</b>, the <b>price</b> and how many are <b>in stock</b>. Everything else is optional.</p><p><b>Suggest A Price</b> uses the cost and the margin you typed. Without a margin it uses the usual one of that department.{!!taxBp && ' The tax is taken out first, so the margin is what you keep.'}</p><p>Choose <b>MATRIX</b> for clothes or shoes that come in sizes and colours, and <b>KIT</b> for several items sold as one.</p><p>With <b>Give each piece its own EPC</b> on, 50 pieces get 50 EPCs.</p></div></Modal>}
+      {open === 'help' && <Modal title="Help" width={480} onClose={() => setOpen(null)} footer={<Btn look="primary" data-first="" onClick={() => setOpen(null)}>OK</Btn>}><div className="stack tight help-text"><p>Type or scan the <b>SKU</b>, the shop's own code for this item, such as SAB-SHAMI-720, then the <b>description</b>, the <b>price</b> and how many are <b>in stock</b>. Everything else is optional.</p><p><b>Calculate Margin</b> shows how much of the price you keep after the cost.{!!taxBp && ' The tax is taken out first.'}</p><p>Choose <b>MATRIX</b> for clothes or shoes that come in sizes and colours, and <b>KIT</b> for several items sold as one.</p><p>Every piece in stock needs its <b>EPC</b>. Type how many there are, and the box to read them opens.</p></div></Modal>}
     </Modal>
   )
 }

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'sma-retail-handheld'
-include ':app'
+include ':app', ':phone'

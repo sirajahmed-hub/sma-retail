@@ -507,10 +507,18 @@ public class CustomerOrder : Entity
 public class Photo
 {
     public Guid OwnerId { get; set; }
-    /// <summary>A data address: the kind of picture, then the picture itself.</summary>
-    public string Data { get; set; } = "";
+    /// <summary>The picture file itself. An item's is a thumbnail of about 2 KB, because a shop can have millions of items.</summary>
+    public byte[] Data { get; set; } = [];
     /// <summary>Part of the picture's web address, so a browser keeps a picture until it is changed.</summary>
     public DateTime ChangedAt { get; set; }
+
+    /// <summary>What kind of picture these bytes are, by how they begin, or null when they are none.</summary>
+    public static string? Kind(byte[] d) =>
+        d is [0xFF, 0xD8, 0xFF, ..] ? "image/jpeg" : d is [0x89, (byte)'P', (byte)'N', (byte)'G', ..] ? "image/png"
+        : d is [(byte)'R', (byte)'I', (byte)'F', (byte)'F', _, _, _, _, (byte)'W', (byte)'E', (byte)'B', (byte)'P', ..] ? "image/webp" : null;
+
+    /// <summary>The picture as a data address, which a page can show as it is. "" when there is none.</summary>
+    public static string Address(byte[]? d) => d is null ? "" : $"data:{Kind(d)};base64,{Convert.ToBase64String(d)}";
 }
 
 /// <summary>What customers owe us, and their points. Balance and Points are the sums.</summary>

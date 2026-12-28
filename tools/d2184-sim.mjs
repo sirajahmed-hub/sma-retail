@@ -14,8 +14,10 @@ const tags = new Set(args.map(clean).filter(Boolean))
 /** A0, length, address, command, data, checksum. */
 const message = (command, ...data) => { const b = [0xa0, data.length + 3, 0x01, command, ...data]; return Buffer.from([...b, (256 - (b.reduce((x, y) => x + y, 0) & 255)) & 255]) }
 
+let kept = [30, 30, 30, 30], said = ''
 createServer((line) => {
   let came = Buffer.alloc(0), antenna = 0
+  const say = (text) => { if (said !== text) console.log(said = text) }
   console.log('Something connected.')
   line.on('data', (d) => {
     came = Buffer.concat([came, d])
@@ -23,7 +25,9 @@ createServer((line) => {
       const [, length, , command, value] = came, came0 = came
       came = came.subarray(length + 2)
       if (command === 0x72) line.write(message(command, 6, 9)) // firmware
-      else if (command === 0x66) line.write(message(command, 0x10)) // power
+      else if (command === 0x66) { say(`Power ${value} dBm`); line.write(message(command, value < 20 ? 0x48 : 0x10)) } // power for a while
+      else if (command === 0x76) { kept = [...came0.subarray(4, length + 1)]; if (kept.length === 1) kept = Array(4).fill(kept[0]); console.log(`Keeps ${kept.join(', ')} dBm`); line.write(message(command, 0x10)) }
+      else if (command === 0x77) line.write(message(command, ...(new Set(kept).size === 1 ? [kept[0]] : kept)))
       else if (command === 0x7a) line.write(message(command, 0x10)) // beep
       else if (command === 0x61) { console.log(came0[5] ? `Siren on output ${value}: ON` : `Siren on output ${value}: off`); line.write(message(command, 0x10)) }
       else if (command === 0x79) line.write(message(command, 1, 7, 57)) // 902 to 927 MHz

@@ -8,8 +8,11 @@ namespace SmaRetail.Endpoints;
 
 /// <param name="Kind">items, clients, suppliers or invoices.</param>
 /// <param name="Ids">These ones. Without it, everything that <paramref name="Q"/> and <paramref name="By"/> find.</param>
-public record FlagBody(string Kind, bool On, Guid[]? Ids = null, string? Q = null, string? By = null);
+/// <param name="Only">These and no others: what was ticked before is not any more.</param>
+public record FlagBody(string Kind, bool On, Guid[]? Ids = null, string? Q = null, string? By = null, bool Only = false);
 public record ActiveBody(bool Active);
+public record ManyActiveBody(bool Active, Guid[] Ids);
+public record IdsBody(Guid[] Ids);
 
 /// <summary>The Browse tabs of the Inventory, Clients and Suppliers windows: every column, any order, and the tick in front of each row.</summary>
 public static class BrowseEndpoints
@@ -60,13 +63,13 @@ public static class BrowseEndpoints
 
         string[] viewers = [Perm.Products, Perm.Stock, Perm.Purchasing, Perm.Rfid, Perm.Reports];
 
-        api.MapGet("/inventory", async (string? q, string? by, string? show, Guid? storeId, Guid? categoryId, string? sort, bool? desc, int? skip, int? take, Db db, Current me, TimeProvider clock, SettingsStore settings) =>
+        api.MapGet("/inventory", async (string? q, string? by, string? show, bool? ticked, Guid? storeId, Guid? categoryId, string? sort, bool? desc, int? skip, int? take, Db db, Current me, TimeProvider clock, SettingsStore settings) =>
         {
             var store = me.StoreFilter(storeId);
             var seesCost = me.Can(Perm.Cost);
             var query = db.Variants.AsNoTracking().Matching(db, q, by).Where(v => show == "off" ? !v.Active || !v.Product!.Active : v.Active && v.Product!.Active);
             if (categoryId is { } dept) query = query.Where(v => v.Product!.CategoryId == dept);
-            if (show == "flagged") query = query.Where(v => v.Flagged);
+            if (show == "flagged" || ticked == true) query = query.Where(v => v.Flagged);
             var limits = await settings.Limits();
             query = OfLevel(query, db, show, store, limits);
             Expression<Func<Variant, object?>> order = sort switch
@@ -132,7 +135,8 @@ public static class BrowseEndpoints
                               where ids.Contains(l.VariantId) && !s.Voided && s.BusinessDate >= january && (store == null || s.StoreId == store)
                               group l by l.VariantId into g
                               select new { g.Key, Qty = g.Sum(l => l.Qty), Gross = g.Sum(l => l.Total - l.Tax) }).ToDictionaryAsync(g => g.Key);
-            return new { Total = total, Rows = rows, Years = sold.Values.Select(g => new { Id = g.Key, g.Qty, g.Gross }), Moves = moves.Select(g => new { Id = g.Key, Added = g.Sum(m => m.Added), Sold = g.Sum(m => m.Sold) }), Marks = marks };
+            var picked = await db.Variants.CountAsync(v => v.Flagged && (show == "off" ? !v.Active || !v.Product!.Active : v.Active && v.Product!.Active));
+            return new { Total = total, Ticked = picked, Rows = rows, Years = sold.Values.Select(g => new { Id = g.Key, g.Qty, g.Gross }), Moves = moves.Select(g => new { Id = g.Key, Added = g.Sum(m => m.Added), Sold = g.Sum(m => m.Sold) }), Marks = marks };
         }).Needs(viewers);
 
         // How many items the Low, Out of stock and High buttons above the list would show.
@@ -191,40 +195,36 @@ public static class BrowseEndpoints
         api.MapGet("/photos/{id:guid}", async (Guid id, Db db, HttpContext ctx) =>
         {
             var data = await db.Photos.Where(p => p.OwnerId == id && db.Products.Any(x => x.Id == id)).Select(p => p.Data).FirstOrDefaultAsync() ?? throw Refuse.NotFound("That photo");
-            var (kind, picture) = (data[5..data.IndexOf(';')], data[(data.IndexOf(',') + 1)..]); // data:image/jpeg;base64,...
             ctx.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
-            return Results.Bytes(Convert.FromBase64String(picture), kind);
+            return Results.Bytes(data, Photo.Kind(data));
         }).Needs([.. viewers, Perm.Sell]);
 
-        // For the two "Suggest" buttons of New Item Entry: a free stock code, and the margin the department usually has.
-        // The margin is what is left after the tax, as the reports count it. Items that sell at a loss are no example to follow.
-        api.MapGet("/inventory/suggest", async (string? name, Guid? categoryId, Guid? storeId, Db db, Current me) =>
-        {
-            List<double> margins = [];
-            if (me.Can(Perm.Cost) && categoryId is { } dept)
-            {
-                var store = me.StoreFilter(storeId);
-                var inside = await db.Stores.Where(s => s.Active && (store == null || s.Id == store)).OrderBy(s => s.Name).Select(s => s.PricesIncludeTax).FirstOrDefaultAsync();
-                var items = await db.Variants.Where(v => v.Active && v.Cost > 0 && v.Price > v.Cost && v.Product!.CategoryId == dept)
-                    .Select(v => new { v.Price, v.Cost, TaxBp = db.TaxRates.Where(t => t.Id == v.Product!.TaxRateId).Select(t => t.RateBp).FirstOrDefault() }).Take(2000).ToListAsync();
-                margins = [.. items.Select(v => (Net: inside ? Domain.Pricing.WithoutTax(v.Price, v.TaxBp) : v.Price, v.Cost)).Where(v => v.Net > v.Cost).Select(v => (v.Net - v.Cost) * 10000.0 / v.Net)];
-            }
-            return new { Code = await CatalogEndpoints.FreeCode(db, name ?? ""), MarginBp = margins.Count == 0 ? (long?)null : (long)Math.Round(margins.Average()) };
-        }).Needs(Perm.Products);
-
         // "Del": a sold item stays on record, so it is switched off and disappears from the lists and the tills.
-        api.MapPost("/inventory/{id:guid}/active", async (Guid id, ActiveBody b, Db db, Audit audit, TimeProvider clock) =>
+        api.MapPost("/inventory/{id:guid}/active", async (Guid id, ActiveBody b, Db db, Current me, StockService stock, RfidService rfid, Audit audit, TimeProvider clock) =>
         {
-            var v = await db.Variants.Include(v => v.Product).ThenInclude(p => p!.Variants).FirstOrDefaultAsync(v => v.Id == id) ?? throw Refuse.NotFound("That item");
-            v.Active = b.Active; v.UpdatedAt = clock.GetUtcNow().UtcDateTime;
-            v.Product!.Active = v.Product.Variants.Any(x => x.Active);
-            await audit.Write(b.Active ? "item.on" : "item.off", v.Sku, SalesService.Describe(v));
+            await SetActive([id], b.Active, db, me, stock, rfid, audit, clock);
             return Results.NoContent();
         }).Needs(Perm.Products);
 
-        api.MapGet("/clients", async (string? q, string? by, string? show, string? sort, bool? desc, int? skip, int? take, Db db) =>
+        // What every store still has of these items, whichever store is being looked at: a deleted item is gone from all of them.
+        api.MapPost("/inventory/left", async (IdsBody b, Db db) =>
+        {
+            if (b.Ids is not { Length: > 0 and <= 500 }) throw new Refuse("items.many", "Choose between 1 and 500 items at a time.");
+            return await (from l in db.StockLevels.AsNoTracking() join s in db.Stores on l.StoreId equals s.Id
+                          where b.Ids.Contains(l.VariantId) && l.OnHand > 0 orderby s.Code select new { l.VariantId, Store = s.Name, l.OnHand }).ToListAsync();
+        }).Needs(Perm.Products);
+
+        // The ticked items together: all of them, or none when something is wrong.
+        api.MapPost("/inventory/active", async (ManyActiveBody b, Db db, Current me, StockService stock, RfidService rfid, Audit audit, TimeProvider clock) =>
+        {
+            if (b.Ids is not { Length: > 0 and <= 500 }) throw new Refuse("items.many", "Choose between 1 and 500 items at a time.");
+            return new { Changed = await SetActive(b.Ids, b.Active, db, me, stock, rfid, audit, clock) };
+        }).Needs(Perm.Products);
+
+        api.MapGet("/clients", async (string? q, string? by, string? show, bool? ticked, string? sort, bool? desc, int? skip, int? take, Db db) =>
         {
             var query = Clients(db, q, by, show).AsNoTracking();
+            if (ticked == true) query = query.Where(c => c.Flagged);
             Expression<Func<Customer, object?>> order = sort switch
             {
                 "number" => c => c.Number, "balance" => c => c.Balance, "points" => c => c.Points, "credit" => c => c.CreditLimit, "level" => c => c.PriceLevel,
@@ -232,7 +232,7 @@ public static class BrowseEndpoints
             };
             return new
             {
-                Total = await query.CountAsync(), Owed = await query.SumAsync(c => c.Balance),
+                Total = await query.CountAsync(), Ticked = await db.Customers.CountAsync(c => c.Flagged && c.Active == (show != "off")), Owed = await query.SumAsync(c => c.Balance),
                 Rows = await query.Sort(order, desc).Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 100, 1, 500)).Select(c => new
                 {
                     c.Id, c.Flagged, c.Number, c.Name, c.FirstName, c.LastName, c.Title, c.Company, c.Address1, c.Address2, c.City, c.State, c.Zip, c.Country, c.Phone, c.Ext, c.Fax, c.Mobile, c.Email, c.Website, c.ClientType, c.Birthday, c.LastPurchase, c.LastMailing,
@@ -241,9 +241,10 @@ public static class BrowseEndpoints
             };
         }).Needs(Perm.Customers, Perm.Money);
 
-        api.MapGet("/suppliers/browse", async (string? q, string? by, string? show, string? sort, bool? desc, int? skip, int? take, Db db) =>
+        api.MapGet("/suppliers/browse", async (string? q, string? by, string? show, bool? ticked, string? sort, bool? desc, int? skip, int? take, Db db) =>
         {
             var query = Sellers(db, q, by, show).AsNoTracking();
+            if (ticked == true) query = query.Where(s => s.Flagged);
             Expression<Func<Supplier, object?>> order = sort switch
             {
                 "number" => s => s.Code, "items" => s => db.ItemSuppliers.Count(i => i.SupplierId == s.Id), "balance" => s => db.SupplierEntries.Where(e => e.SupplierId == s.Id).Sum(e => e.Amount),
@@ -251,7 +252,7 @@ public static class BrowseEndpoints
             };
             return new
             {
-                Total = await query.CountAsync(),
+                Total = await query.CountAsync(), Ticked = await db.Suppliers.CountAsync(s => s.Flagged && s.Active == (show != "off")),
                 Rows = await query.Sort(order, desc).Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take ?? 100, 1, 500)).Select(s => new
                 {
                     s.Id, s.Flagged, s.Code, s.Name, s.FirstName, s.LastName, s.Title, s.Company, s.Address1, s.Address2, s.City, s.State, s.Zip, s.Country, s.Phone, s.Ext, s.Fax, s.Mobile, s.Email, s.Website, s.ClientType, s.Birthday, s.LastPurchase, s.LastMailing,
@@ -264,31 +265,45 @@ public static class BrowseEndpoints
         api.MapPost("/clients/{id:guid}/active", async (Guid id, ActiveBody b, ClientService clients) => { await clients.Change(id, new ClientBody(Active: b.Active)); return Results.NoContent(); }).Needs(Perm.Customers);
         api.MapPost("/suppliers/{id:guid}/active", async (Guid id, ActiveBody b, ClientService clients) => { await clients.ChangeSupplier(id, new ClientBody(Active: b.Active)); return Results.NoContent(); }).Needs(Perm.Purchasing);
 
-        // The ticks. They choose rows for printing, labels, mailings and statements, and change nothing else.
+        // Several together: all of them, or none when something is wrong.
+        async Task<object> Each(ManyActiveBody b, Func<Guid, ClientBody, Task> change)
+        {
+            if (b.Ids is not { Length: > 0 and <= 500 }) throw new Refuse("items.many", "Choose between 1 and 500 at a time.");
+            var ids = b.Ids.Distinct().ToList();
+            foreach (var id in ids) await change(id, new ClientBody(Active: b.Active, Flagged: false));
+            return new { Changed = ids.Count };
+        }
+        api.MapPost("/clients/active", (ManyActiveBody b, ClientService clients) => Each(b, clients.Change)).Needs(Perm.Customers);
+        api.MapPost("/suppliers/active", (ManyActiveBody b, ClientService clients) => Each(b, clients.ChangeSupplier)).Needs(Perm.Purchasing);
+
+        // The ticks. They say which rows are selected, and change nothing else.
         api.MapPost("/flags", async (FlagBody b, Db db, Current me) =>
         {
             void Need(params string[] perms) { if (!perms.Any(me.Can)) throw new Refuse("auth.denied", "Your role does not allow this.", 403); }
             var ids = b.Ids;
             if (ids is { Length: > 5000 }) throw new Refuse("flags.many", "That is too many at once.");
+            if (b.Only && (ids is null || !b.On)) throw new Refuse("flags.only", "Say which rows to select.");
+            async Task<object> Tick<T>(IQueryable<T> rows, IQueryable<T> all) where T : class
+            {
+                if (b.Only) await all.Where(v => EF.Property<bool>(v, "Flagged") && !ids!.Contains(EF.Property<Guid>(v, "Id"))).ExecuteUpdateAsync(x => x.SetProperty(v => EF.Property<bool>(v, "Flagged"), false));
+                return new { Changed = await rows.Where(v => EF.Property<bool>(v, "Flagged") != b.On).ExecuteUpdateAsync(x => x.SetProperty(v => EF.Property<bool>(v, "Flagged"), b.On)) };
+            }
+            var everything = ids is null && !b.On && string.IsNullOrWhiteSpace(b.Q); // all ticks off, also those of deleted rows
             switch (b.Kind)
             {
                 case "items":
                     Need(Perm.Products, Perm.Stock, Perm.Purchasing);
-                    var items = ids is null ? db.Variants.Matching(db, b.Q, b.By).Where(v => v.Active && v.Product!.Active) : db.Variants.Where(v => ids.Contains(v.Id));
-                    return new { Changed = await items.Where(v => v.Flagged != b.On).ExecuteUpdateAsync(x => x.SetProperty(v => v.Flagged, b.On)) };
+                    return await Tick(everything ? db.Variants : ids is null ? db.Variants.Matching(db, b.Q, b.By).Where(v => v.Active && v.Product!.Active) : db.Variants.Where(v => ids.Contains(v.Id)), db.Variants);
                 case "clients":
                     Need(Perm.Customers);
-                    var clients = ids is null ? Clients(db, b.Q, b.By, null) : db.Customers.Where(v => ids.Contains(v.Id));
-                    return new { Changed = await clients.Where(v => v.Flagged != b.On).ExecuteUpdateAsync(x => x.SetProperty(v => v.Flagged, b.On)) };
+                    return await Tick(everything ? db.Customers : ids is null ? Clients(db, b.Q, b.By, null) : db.Customers.Where(v => ids.Contains(v.Id)), db.Customers);
                 case "suppliers":
                     Need(Perm.Purchasing);
-                    var sellers = ids is null ? Sellers(db, b.Q, b.By, null) : db.Suppliers.Where(v => ids.Contains(v.Id));
-                    return new { Changed = await sellers.Where(v => v.Flagged != b.On).ExecuteUpdateAsync(x => x.SetProperty(v => v.Flagged, b.On)) };
+                    return await Tick(everything ? db.Suppliers : ids is null ? Sellers(db, b.Q, b.By, null) : db.Suppliers.Where(v => ids.Contains(v.Id)), db.Suppliers);
                 case "invoices":
                     Need(Perm.Customers, Perm.Money);
-                    var invoices = InvoiceEndpoints.Fitting(db, me, ids is null ? b.Q : null, b.By, null, null);
-                    if (ids is not null) invoices = invoices.Where(s => ids.Contains(s.Id));
-                    return new { Changed = await invoices.Where(s => s.Flagged != b.On).ExecuteUpdateAsync(x => x.SetProperty(s => s.Flagged, b.On)) };
+                    var invoices = InvoiceEndpoints.Fitting(db, me, null, null, "all", null);
+                    return await Tick(everything ? invoices : ids is null ? InvoiceEndpoints.Fitting(db, me, b.Q, b.By, null, null) : invoices.Where(s => ids.Contains(s.Id)), invoices);
                 default: throw new Refuse("flags.kind", "That list has no flags.");
             }
         }).Needs(Perm.Products, Perm.Stock, Perm.Purchasing, Perm.Customers, Perm.Money);
@@ -300,6 +315,37 @@ public static class BrowseEndpoints
         "phone" => c => c.Phone, "mobile" => c => c.Mobile, "email" => c => c.Email, "type" => c => c.ClientType, "birthday" => c => c.Birthday, "lastPurchase" => c => c.LastPurchase, "lastMailing" => c => c.LastMailing, "account" => c => c.AccountNo, "discount" => c => c.DiscountBp,
         _ => c => c.Name,
     };
+
+    /// <summary>
+    /// Deletes items, or puts them back. What was sold and moved stays on record: a deleted item leaves the lists and the tills, its stock goes to nothing in every store,
+    /// and its tags are free for other items. Its tick goes too, so that it is not in the next lot by accident.
+    /// </summary>
+    private static async Task<int> SetActive(Guid[] ids, bool active, Db db, Current me, StockService stock, RfidService rfid, Audit audit, TimeProvider clock)
+    {
+        var wanted = ids.Distinct().ToList();
+        var items = await db.Variants.Include(v => v.Product).ThenInclude(p => p!.Variants).Where(v => wanted.Contains(v.Id)).OrderBy(v => v.Sku).ToListAsync();
+        if (items.Count != wanted.Count) throw Refuse.NotFound("That item");
+        Dictionary<Guid, long> taken = [];
+        Dictionary<Guid, int> free = [];
+        if (!active)
+        {
+            var away = await db.TransferLines.Where(l => wanted.Contains(l.VariantId) && db.Transfers.Any(t => t.Id == l.TransferId && t.Status == "sent")).Select(l => l.VariantId).ToListAsync();
+            if (items.FirstOrDefault(v => away.Contains(v.Id)) is { } sent) throw new Refuse("item.transit", $"{SalesService.Describe(sent)} is on its way to another store. Receive it there first, then delete it.");
+            foreach (var l in await db.StockLevels.Where(l => wanted.Contains(l.VariantId) && l.OnHand != 0).ToListAsync())
+            {
+                taken[l.VariantId] = taken.GetValueOrDefault(l.VariantId) + l.OnHand;
+                await stock.Move(l.StoreId, l.VariantId, -l.OnHand, "adjust", null, me.UserId, "The item was deleted");
+            }
+            free = await rfid.Free(wanted);
+        }
+        foreach (var v in items)
+        {
+            v.Active = active; v.Flagged = false; v.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+            v.Product!.Active = v.Product.Variants.Any(x => x.Active);
+            await audit.Write(active ? "item.on" : "item.off", v.Sku, SalesService.Describe(v) + (taken.TryGetValue(v.Id, out var n) ? $", {Money.ShowQty(n)} taken out of stock" : "") + (free.TryGetValue(v.Id, out var tags) ? $", {tags} tags free" : ""));
+        }
+        return items.Count;
+    }
 
     private static IQueryable<T> Show<T>(IQueryable<T> rows, string? show) where T : Party => show switch { "flagged" => rows.Where(c => c.Active && c.Flagged), "off" => rows.Where(c => !c.Active), _ => rows.Where(c => c.Active) };
 

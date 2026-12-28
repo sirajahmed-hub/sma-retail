@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowLeft, Banknote, Check as CheckIcon, Coins, CreditCard, Delete, LogOut, Nfc, NotebookPen, Printer, RotateCcw, ScrollText, ShieldCheck, Smartphone, Trash2 } from 'lucide-react'
 import { api, query, messageOf } from '../lib/api'
-import { cleanCode } from '../lib/codes'
+import { cleanCode, isReceiptNo } from '../lib/codes'
 import { cleanEpc } from '../lib/epc'
 import { count, dateTime, methodName, money, parseMoney, parseQty, percent, plural, qty as showQty, rs, time } from '../lib/format'
 import { Btn, Check, Empty, Field, FormModal, Modal, MoneyBox, Notice, PercentBox, QtyBox, SearchBox, Seg, Tag, useToast, useTry } from '../lib/ui'
@@ -314,20 +314,23 @@ export function HoldDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- receipts, returns and voids ----------
 
-export function ReceiptsDialog({ forReturn, onClose, onPrint }: { forReturn?: boolean; onClose: () => void; onPrint: (s: Sold) => void }) {
+export function ReceiptsDialog({ forReturn, first = '', onClose, onPrint }: { forReturn?: boolean; first?: string; onClose: () => void; onPrint: (s: Sold) => void }) {
   const st = useTill()
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(first)
   const [list, setList] = useState<Sold[] | null>(null)
   const [open, setOpen] = useState<Sold | null>(null)
   const [mode, setMode] = useState<'view' | 'return' | 'void'>('view')
   const [note, setNote] = useState('')
   const server = st.online && !st.user?.offline
+  const look = (s: Sold) => { setOpen(s); setMode(forReturn && server && s.kind === 'sale' && !s.voided && s.lines.some((l) => l.qty > (l.returned ?? 0)) ? 'return' : 'view') }
+  // A whole receipt number, as the barcode on a receipt gives it, opens that receipt at once.
+  const found = (rows: Sold[]) => { setList(rows); const one = isReceiptNo(q) && rows.find((s) => s.receiptNo === cleanCode(q)); if (one) { setQ(''); look(one) } }
   const load = async () => {
     const local = await till.recent()
     if (server) {
-      try { await till.flush(); setList(await api<Sold[]>('/till/sales' + query({ q: q.trim() }))); setNote(''); return } catch (e) { setNote(messageOf(e)) }
+      try { await till.flush(); found(await api<Sold[]>('/till/sales' + query({ q: q.trim() }))); setNote(''); return } catch (e) { setNote(messageOf(e)) }
     } else setNote('No connection. Showing sales made on this till; returns and voids need the server.')
-    setList(local.filter((s) => !q.trim() || s.receiptNo.includes(q.trim().toUpperCase())).slice(0, 30))
+    found(local.filter((s) => !q.trim() || s.receiptNo.includes(q.trim().toUpperCase())).slice(0, 30))
   }
   useEffect(() => { const t = setTimeout(() => void load(), q ? 250 : 0); return () => clearTimeout(t) }, [q, server]) // eslint-disable-line
   const zone = st.catalog?.store.timeZone
@@ -354,7 +357,7 @@ export function ReceiptsDialog({ forReturn, onClose, onPrint }: { forReturn?: bo
         <SearchBox autoFocus data-first value={q} onChange={setQ} placeholder="Scan or type a receipt number, or a customer's phone" />
         {note && <Notice kind="warn">{note}</Notice>}
         {!list ? <div className="loading" /> : list.length === 0 ? <Empty>No receipt matches.</Empty> : <div className="stack tight">{list.map((s) => (
-          <button key={s.id} type="button" className="btn quiet block" style={{ justifyContent: 'space-between', color: 'var(--ink)', minHeight: 50 }} onClick={() => { setOpen(s); setMode(forReturn && server && s.kind === 'sale' && !s.voided && s.lines.some((l) => l.qty > (l.returned ?? 0)) ? 'return' : 'view') }}>
+          <button key={s.id} type="button" className="btn quiet block" style={{ justifyContent: 'space-between', color: 'var(--ink)', minHeight: 50 }} onClick={() => look(s)}>
             <span style={{ textAlign: 'left' }}>{s.receiptNo}<br /><span className="muted small">{dateTime(s.soldAt, zone)}{s.customer && `, ${s.customer}`}</span></span>
             <span className="row">{s.voided && <Tag kind="bad">Void</Tag>}{s.kind === 'return' && <Tag kind="warn">Return</Tag>}<span className="num strong">{rs(s.total + s.rounding)}</span></span>
           </button>))}</div>}

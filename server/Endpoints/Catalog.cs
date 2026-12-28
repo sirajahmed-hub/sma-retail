@@ -9,7 +9,9 @@ namespace SmaRetail.Endpoints;
 public record VariantBody(Guid? Id, string? Label, string? Sku, string? Barcode, long Price, long? Cost, long ReorderPoint, long ReorderQty, bool Active, long? InStock = null, string? Bin = null,
     long? Price2 = null, long? Price3 = null, long? Price4 = null, long? Break2 = null, long? Break3 = null, long? Break4 = null,
     long? BaseStock = null, long? CaseQty = null, Guid? CaseId = null, Guid? SubstituteId = null, Guid? TagAlongId = null, long? ShipWeight = null, string? CommissionType = null, long? Commission = null, long? MaxCommission = null,
-    long? SalePrice = null, DateOnly? SaleFrom = null, DateOnly? SaleTo = null, int? BonusBuy = null, int? BonusGet = null);
+    long? SalePrice = null, DateOnly? SaleFrom = null, DateOnly? SaleTo = null, int? BonusBuy = null, int? BonusGet = null, string[]? Tags = null);
+public record KnownBody(string[] Codes);
+public record ReadingBody(Guid Window, string Code);
 public record ItemSupplierBody(Guid SupplierId, string? Code, long Cost);
 public record BundleBody(Guid VariantId, long Qty);
 public record ProductBody(string Name, Guid CategoryId, Guid TaxRateId, Guid? SupplierId, string Kind, string Unit, bool SoldByWeight, bool TrackExpiry, bool TrackRfid, bool Active,
@@ -87,7 +89,7 @@ public static class CatalogEndpoints
             return new
             {
                 p.Id, p.Name, p.CategoryId, p.TaxRateId, p.SupplierId, p.Kind, p.Unit, p.SoldByWeight, p.TrackExpiry, p.TrackRfid, p.Serialized, p.Notes, p.Active,
-                p.SubCategory, p.ServiceType, p.SaleMessage, p.ReceiptMessage, Picture = await db.Photos.Where(x => x.OwnerId == id).Select(x => x.Data).FirstOrDefaultAsync() ?? "",
+                p.SubCategory, p.ServiceType, p.SaleMessage, p.ReceiptMessage, Picture = Photo.Address(await db.Photos.Where(x => x.OwnerId == id).Select(x => x.Data).FirstOrDefaultAsync()),
                 Suppliers = await db.ItemSuppliers.AsNoTracking().Where(i => i.ProductId == id).OrderBy(i => i.Rank)
                     .Select(i => new { i.SupplierId, Name = db.Suppliers.Where(s => s.Id == i.SupplierId).Select(s => s.Name).FirstOrDefault(), i.Code, Cost = seesCost ? i.Cost : 0 }).ToListAsync(),
                 Variants = p.Variants.OrderBy(v => v.Sku).Select(v => new { v.Id, v.Label, v.Sku, v.Barcode, v.Price, Cost = seesCost ? v.Cost : (long?)null, v.ReorderPoint, v.ReorderQty, v.Active, v.Bin, v.Price2, v.Price3, v.Price4, v.Break2, v.Break3, v.Break4, Epcs = epcs.GetValueOrDefault(v.Id)?.N ?? 0, Epc = epcs.GetValueOrDefault(v.Id)?.First,
@@ -164,7 +166,10 @@ public static class CatalogEndpoints
                 if (p.TrackExpiry) throw new Refuse("receive.expiry", "Save the item first. Then add its stock with the expiry date.");
                 var qty = Common.Qty(x.InStock!.Value, "The quantity in stock");
                 var entry = Guid.CreateVersion7();
-                var epcs = b.GiveEpcs && p.TrackRfid ? await rfid.Give(v, store, null, WholePieces(qty), qty, entry) : [];
+                // The EPCs that were read from the pieces. Unless the system gives the rest, there has to be one for every piece.
+                var read = x.Tags ?? [];
+                if (x.Tags is not null && !b.GiveEpcs && read.Length * 1000L != qty) throw new Refuse("epc.needed", $"{SalesService.Describe(v)} needs the EPC of each piece. {read.Length} of {Money.ShowQty(qty)} read.");
+                var epcs = read.Length > 0 || (b.GiveEpcs && p.TrackRfid) ? await rfid.Give(v, store, [.. read.Select(e => new PieceIn(e))], b.GiveEpcs ? Math.Max(0, WholePieces(qty) - read.Length) : 0, qty, entry) : [];
                 await stock.Move(store, v.Id, qty, "opening", null, me.UserId, "Entered with the new item", v.Cost, id: entry);
                 epcs.AddRange(await rfid.Settle(store, v.Id, entry));
                 await audit.Write("stock.adjusted", v.Sku, $"{Money.ShowQty(qty)}: Entered with the new item" + (epcs.Count > 0 ? $", {epcs.Count} EPCs given" : ""), store);
@@ -172,6 +177,24 @@ public static class CatalogEndpoints
             }
             return new { p.Id, Epcs = given };
         }).Needs(Perm.Products);
+
+        // Which SKUs and barcodes of a list are in the inventory already, before anyone reads the tags of those pieces.
+        api.MapPost("/products/known", async (KnownBody b, Db db, Current me) =>
+        {
+            if (b.Codes is not { Length: <= 5000 }) throw new Refuse("import.many", "Ask for at most 5,000 codes at a time.");
+            var codes = b.Codes.Select(c => c.Trim().ToUpperInvariant()).Where(c => c != "").Distinct().ToList();
+            var store = me.User!.StoreId;
+            return await db.Variants.AsNoTracking().Where(v => codes.Contains(v.Sku) || (v.Barcode != null && codes.Contains(v.Barcode))).OrderBy(v => v.Sku).Select(v => new
+            {
+                v.Id, v.ProductId, Photo = db.Photos.Where(p => p.OwnerId == v.ProductId).Select(p => (DateTime?)p.ChangedAt).FirstOrDefault(), v.Product!.Name, v.Label, v.Sku, v.Barcode, v.Product.Kind, v.Product.SoldByWeight, v.Product.TrackExpiry, v.Product.Serialized, Active = v.Active && v.Product.Active,
+                OnHand = db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand),
+                Stores = db.StockLevels.Where(l => l.VariantId == v.Id && l.OnHand != 0 && (store == null || l.StoreId == store)).Select(l => new { l.StoreId, l.OnHand }).ToList(),
+            }).AsSplitQuery().ToListAsync();
+        }).Needs(Perm.Products);
+
+        // Two people can work through one list at two computers. Each says what it is reading, and hears what the others are reading.
+        api.MapPost("/products/reading", (ReadingBody b, ReadingNow reading, Current me) =>
+            b.Code is not { Length: <= 200 } ? throw new Refuse("import.code", "That is not an item of a list.") : reading.Tell(me.User!.Id, b.Window, me.User.FullName, b.Code.Trim().ToUpperInvariant())).Needs(Perm.Products);
 
         api.MapPut("/products/{id:guid}", async (Guid id, ProductBody b, Db db, Current me, RfidService rfid, Audit audit, TimeProvider clock) =>
         {
@@ -266,7 +289,7 @@ public static class CatalogEndpoints
         p.SaleMessage = Common.Text(b.SaleMessage ?? p.SaleMessage, "The message for the cashier", 300, required: false);
         p.ReceiptMessage = Common.Text(b.ReceiptMessage ?? p.ReceiptMessage, "The message on the receipt", 300, required: false);
         p.ServiceType = p.Kind != "service" ? "" : (b.ServiceType ?? p.ServiceType) is "service" or "shipping" or "rental" or "admission" or "non-stock" ? b.ServiceType ?? p.ServiceType : "service";
-        await ClientService.Keep(db, p.Id, b.Picture);
+        await ClientService.Keep(db, p.Id, b.Picture, ClientService.BiggestThumbnail);
         await Suppliers(p, b, db, isNew);
 
         foreach (var x in b.Variants)
@@ -385,17 +408,15 @@ public static class CatalogEndpoints
         db.PriceChanges.Add(new PriceChange { VariantId = v.Id, Level = level, Price = price, At = clock.GetUtcNow().UtcDateTime, UserId = me.User?.Id });
     }
 
-    private static Task<string> NextSku(Db db, Product p) => FreeCode(db, p.Name, p);
-
-    /// <summary>The first free stock code for this name: three letters and a number.</summary>
-    public static async Task<string> FreeCode(Db db, string name, Product? p = null)
+    /// <summary>The first free SKU for an item that came without one: three letters of its name and a number.</summary>
+    private static async Task<string> NextSku(Db db, Product p)
     {
-        var letters = new string([.. name.ToUpperInvariant().Where(char.IsAsciiLetter).Take(3)]).PadRight(3, 'X');
+        var letters = new string([.. p.Name.ToUpperInvariant().Where(char.IsAsciiLetter).Take(3)]).PadRight(3, 'X');
         var taken = (await db.Variants.Where(v => v.Sku.StartsWith(letters + "-")).Select(v => v.Sku).ToListAsync()).ToHashSet();
         for (var n = 1; ; n++)
         {
             var sku = $"{letters}-{n:000}";
-            if (!taken.Contains(sku) && p?.Variants.Any(v => v.Sku == sku) != true) return sku;
+            if (!taken.Contains(sku) && p.Variants.All(v => v.Sku != sku)) return sku;
         }
     }
 

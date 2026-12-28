@@ -39,6 +39,9 @@ public class HandheldTests(Shop shop)
         var r = (await (await shop.OwnerNow()).Get("/rfid/handheld")).Ok();
         Assert.Equal((false, 0, null), ((bool)r["on"]!, r["urls"].AsArray().Count, (string?)r["code"]));
         (await shop.NewBrowser().Get("/rfid/handheld")).Is(401, "auth.required");
+        // The till's set-up window says so too: there is no address yet to open on another computer.
+        var till = (await (await shop.OwnerNow()).Post("/admin/tills", new { storeId = shop.Lahore, name = "Far till" })).Ok();
+        Assert.Empty(till["urls"].AsArray());
     }
 
     [Fact]

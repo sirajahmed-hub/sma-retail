@@ -34,6 +34,8 @@ public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILog
     private readonly ConcurrentDictionary<Guid, bool> _ring = new();
     /// <summary>The beep each reader was given. It keeps it by itself, and writing it again at every new connection would wear its memory.</summary>
     private readonly ConcurrentDictionary<Guid, int> _beeps = new();
+    /// <summary>The addresses of the readers that were given a power for a while. They have to be told again what to keep.</summary>
+    private readonly ConcurrentDictionary<string, bool> _forNow = new();
     private readonly SemaphoreSlim _look = new(0, 1);
 
     public ReaderState? State(Guid reader) => _states.GetValueOrDefault(reader);
@@ -136,6 +138,10 @@ public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILog
         }
 
         await Siren(reader, link, false, stop); // a line that broke while it sounded
+        // Under 20 dBm a reader has only the setting it keeps. One that does not go that low reads with the least it can.
+        var kept = link.Spots.Exists(s => s.Power is > 0 and < D2184Reader.LeastForNow);
+        var tooLow = kept && !await reader.KeepPower(link.Spots.Where(s => s.Power > 0).DistinctBy(s => s.Antenna).ToDictionary(s => s.Antenna, s => s.Power), _forNow.ContainsKey(link.Address), stop);
+        if (tooLow) kept = false; else if (kept) _forNow.TryRemove(link.Address, out _);
         try
         {
             while (true)
@@ -146,7 +152,7 @@ public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILog
                 var counters = new List<(Spot Spot, ReadIn Read)>();
                 foreach (var spot in link.Spots)
                 {
-                    if (spot.Power > 0 && spot.Power != power) { await reader.Power(spot.Power, stop); power = spot.Power; }
+                    if (!kept && spot.Power > 0 && Math.Max(spot.Power, D2184Reader.LeastForNow) is var want && want != power) { _forNow[link.Address] = true; await reader.Power(want, stop); power = want; }
                     if (await reader.Read(spot.Antenna, stop, epc => feed.Hear(spot.Key, epc)) is not { } reads) { missing.Add(spot); continue; }
                     // Counters that share a reader wait for the whole round, to see who hears each tag best.
                     if (shared && spot.Purpose == "till") counters.AddRange(reads.Select(r => (spot, r))); else await Tell(spot, reads);
@@ -163,7 +169,7 @@ public sealed class ReaderLinks(IServiceScopeFactory scopes, RfidFeed feed, ILog
                 var plugged = new List<int>();
                 for (var socket = 1; socket <= 4; socket++) if (!off.Contains(socket) && await reader.Plugged(socket, stop)) plugged.Add(socket);
                 _states[link.Id] = off.Length == link.Spots.Count ? new("problem", plugged.Count == 0 ? "The reader answers, but no antenna is connected to it." : $"The antenna is in socket {string.Join(" and ", plugged)}, but socket {string.Join(" and ", off)} is the one in use.", off, [.. plugged])
-                    : new("on", $"Connected. Firmware {firmware}.{(off.Length > 0 ? $" No antenna on port {string.Join(" and ", off)}." : "")}", off, [.. plugged]);
+                    : new("on", $"Connected. Firmware {firmware}.{(off.Length > 0 ? $" No antenna on port {string.Join(" and ", off)}." : "")}{(tooLow ? $" It does not go below {D2184Reader.LeastForNow} dBm, so it reads with {D2184Reader.LeastForNow}." : "")}", off, [.. plugged]);
                 await Task.Delay(Pause, stop);
             }
         }

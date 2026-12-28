@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useSearchParams } from '../lib/nav'
-import { Flag, WifiOff } from 'lucide-react'
+import { Download, Flag, Printer, WifiOff } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { useLiveApi } from '../lib/live'
 import { count, dateTime, flagShort, flagText, methodName, money, percent, plural, qty, rs } from '../lib/format'
 import { Btn, Field, FormModal, Modal, Notice, PAGE, Pager, SearchBox, Table, Tag, useToast } from '../lib/ui'
+import { useReceipt } from './receipt'
 import { useRange, useSession } from './session'
 
 type Row = { id: string; receiptNo: string; kind: string; soldAt: string; total: number; rounding: number; voided: boolean; flags: string; reviewed: boolean; madeOffline: boolean; items: number; methods: string[]; store: string; cashier: string }
@@ -25,13 +26,14 @@ export default function Sales() {
   const [q, setQ] = useState('')
   const [page, setPage] = useState(0)
   const [open, setOpen] = useState<string | null>(null)
+  const receipt = useReceipt()
   const { data, loading, error, reload } = useLiveApi<{ total: number; sum: number; rows: Row[] }>('/sales' + query({ ...(show === 'flagged' ? { from: '2020-01-01', to: range.to } : range), storeId: store, q, show, page, size: PAGE }))
   return (
     <div className="page">
       <div className="page-head"><div><h1>Sales</h1><p>{data ? `${count(data.total)} receipts, ${rs(data.sum)}` : '\u00a0'}</p></div></div>
       <div className="filters">
         {show !== 'flagged' && picker}
-        <SearchBox value={q} onChange={(v) => { setQ(v); setPage(0) }} placeholder="Receipt number" />
+        <SearchBox value={q} onChange={(v) => { setQ(v); setPage(0) }} placeholder="Scan or type a receipt number" />
         <select className="input" aria-label="Which sales" value={show} onChange={(e) => { setPage(0); setParams(e.target.value ? { show: e.target.value } : {}) }}><option value="">All receipts</option><option value="flagged">To review</option><option value="returns">Returns</option><option value="voided">Voided</option><option value="offline">Made offline</option></select>
       </div>
       <section className="card">
@@ -40,9 +42,13 @@ export default function Sales() {
           { head: 'When', cell: (r) => dateTime(r.soldAt, zone) }, { head: 'Cashier', cell: (r) => r.cashier }, { head: 'Items', n: true, cell: (r) => r.items },
           { head: 'Paid by', cell: (r) => [...new Set(r.methods)].map((m) => methodName[m]).join(', ') },
           { head: '', cell: (r) => <span className="row wrap" style={{ gap: 5 }}>{r.voided && <Tag kind="bad">Void</Tag>}{r.kind === 'return' && <Tag kind="info">Return</Tag>}{r.flags && !r.reviewed && <Tag kind="warn" icon={<Flag />}>{r.flags.split(',').map((f) => flagShort[f] ?? f).join(', ')}</Tag>}{r.madeOffline && <Tag icon={<WifiOff />}>Offline</Tag>}</span> },
-          { head: 'Total', n: true, cell: (r) => money(r.total + r.rounding) }]} />
+          { head: 'Total', n: true, cell: (r) => money(r.total + r.rounding) },
+          { head: '', cell: (r) => <span className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
+            <Btn size="small" icon={<Printer size={15} />} aria-label={'Print ' + r.receiptNo} onClick={() => receipt.print(r.id)}>Print</Btn>
+            <Btn size="small" icon={<Download size={15} />} aria-label={'Download ' + r.receiptNo} onClick={() => receipt.download(r.id, r.receiptNo)}>Download</Btn></span> }]} />
         {data && <Pager page={page} total={data.total} what={['receipt', 'receipts']} onPage={setPage} />}
       </section>
+      {receipt.paper}
       {open && <SaleDetail id={open} onOpen={setOpen} onClose={() => setOpen(null)} onChanged={reload} />}
       {!told && <ToReview path={'/sales' + query({ from: '2020-01-01', to: range.to, storeId: store, show: 'flagged' })} onClose={() => setTold(true)} onShow={(id) => { setTold(true); setPage(0); setQ(''); setParams({ show: 'flagged' }); if (id) setOpen(id) }} />}
     </div>
@@ -75,8 +81,12 @@ export function SaleDetail({ id, onOpen, onClose, onChanged }: { id: string; onO
   const [note, setNote] = useState('')
   const { data: s, error, reload } = useApi<Detail>('/sales/' + id)
   const toReview = !!s && s.flags.length > 0 && !s.reviewedAt
+  const receipt = useReceipt()
   return (
-    <Modal title={s?.receiptNo ?? 'Receipt'} width={660} onClose={onClose} footer={toReview && can('review') && s.cashier !== me.fullName ? <Btn look="primary" onClick={() => setReview(true)}>Mark as reviewed</Btn> : undefined}>
+    <Modal title={s?.receiptNo ?? 'Receipt'} width={660} onClose={onClose} footer={s && <>
+      <Btn icon={<Printer size={17} />} onClick={() => receipt.print(s.id)}>Print receipt</Btn><Btn icon={<Download size={17} />} onClick={() => receipt.download(s.id, s.receiptNo)}>Download receipt</Btn>
+      {toReview && can('review') && s.cashier !== me.fullName && <Btn look="primary" onClick={() => setReview(true)}>Mark as reviewed</Btn>}</>}>
+      {receipt.paper}
       {error && <Notice kind="bad">{error}</Notice>}
       {!s ? <div className="loading" /> : (
         <div className="stack">
@@ -87,7 +97,7 @@ export function SaleDetail({ id, onOpen, onClose, onChanged }: { id: string; onO
           {s.voided && <Notice kind="bad">Voided by {s.voidedBy} on {dateTime(s.voidedAt!, zone)}. Reason: {s.reason}</Notice>}
           {s.original && <p>Return of <button type="button" className="btn small" onClick={() => onOpen(s.original!.id)}>{s.original.receiptNo}</button></p>}
           <div style={{ margin: '0 -22px' }}><Table all rows={s.lines} rowKey={(l) => l.id} empty="" cols={[
-            { head: 'Item', cell: (l) => <>{l.description}{l.discount !== 0 && <div className="sub">{l.discountName || 'Discount'} −{money(Math.abs(l.discount))}</div>}{l.returned > 0 && <div className="sub">{qty(l.returned)} returned</div>}{l.serials && <div className="sub">Serial no. {l.serials.split(',').join(', ')}</div>}{l.epcs && <div className="sub mono">{l.epcs.split(',').join(' ')}</div>}</> },
+            { head: 'Item', cell: (l) => <>{l.description}{l.discount !== 0 && <div className="sub">{l.discountName || 'Discount'} −{money(Math.abs(l.discount))}</div>}{l.returned > 0 && <div className="sub">{qty(l.returned)} returned</div>}{l.serials && <div className="sub">Serial no. {l.serials.split(',').join(', ')}</div>}{l.epcs && <div className="sub mono" style={{ maxWidth: 330, whiteSpace: 'normal' }}>{l.epcs.split(',').join(' ')}</div>}</> },
             { head: 'Quantity', n: true, cell: (l) => qty(l.qty) }, { head: 'Price', n: true, cell: (l) => money(l.unitPrice) }, { head: 'Tax', n: true, cell: (l) => <>{money(l.tax)}<div className="sub">{percent(l.taxBp)}</div></> }, { head: 'Total', n: true, cell: (l) => money(l.total) }]} /></div>
           <div className="stack tight num">
             {s.discount !== 0 && <div className="row between"><span className="muted">Discounts</span><span>{money(s.discount)}</span></div>}

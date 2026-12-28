@@ -120,9 +120,9 @@ public class FlagTests(Shop shop) : IClassFixture<Shop>
         await Until(async () => await Flag(tags[0]) == 0 && await Flag(tags[1]) == 1, "the one that was taken");
         reader.Tags = tags;
         await Until(async () => await Flag(tags[0]) == 1, "put back");
-        (await (await shop.OwnerNow()).Post($"/rfid/readers/{id}/range", new { power = 26 })).Ok();
+        (await (await shop.OwnerNow()).Put($"/rfid/readers/{id}", new { name = "Shelf", storeId = shop.Lahore, purpose = "shelf", active = true, address = reader.Address, antennas = "1", power = 26 })).Ok();
         await Until(() => Task.FromResult(reader.Power == 26), "the new range");
-        (await (await shop.OwnerNow()).Post($"/rfid/readers/{id}/range", new { power = 5 })).Is(400, "reader.power");
+        (await (await shop.OwnerNow()).Put($"/rfid/readers/{id}", new { name = "Shelf", storeId = shop.Lahore, purpose = "shelf", active = true, address = reader.Address, antennas = "1", power = 2 })).Is(400, "reader.power");
         (await (await shop.OwnerNow()).Put($"/rfid/readers/{id}", new { name = "Shelf", storeId = shop.Lahore, purpose = "shelf", active = false, address = reader.Address, antennas = "1", power = 0 })).Ok();
     }
 

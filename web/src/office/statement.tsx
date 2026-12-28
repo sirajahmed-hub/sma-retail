@@ -41,7 +41,7 @@ export function StatementDialog({ customer, onPrint, onClose }: { customer?: { i
   const [to, setTo] = useState(today)
   return (
     <FormModal title="Account statements" action="Print" width={460} disabled={!from || !to || from > to} onClose={onClose} save={async () => { const data = await api<Statements>('/invoices/statements' + query({ from, to, customerId: customer?.id })); onPrint(<StatementSheets data={data} from={from} to={to} />) }}>
-      <p>{customer ? <>For <b>{customer.name}</b>.</> : <>One for each client with a <b>ticked invoice</b>. Tick them in the Invoices window first.</>}</p>
+      <p>{customer ? <>For <b>{customer.name}</b>.</> : <>One for each client with a <b>selected invoice</b>. Select them in the Invoices window first.</>}</p>
       <div className="grid2"><Field label="First day"><input data-first="" type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field><Field label="Last day"><input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field></div>
     </FormModal>
   )

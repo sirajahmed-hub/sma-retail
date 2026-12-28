@@ -39,6 +39,7 @@ if (handhelds.On)
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<Versions>();
 builder.Services.AddSingleton<RfidFeed>();
+builder.Services.AddSingleton<ReadingNow>();
 builder.Services.AddSingleton(new SetupCode(dataDir));
 builder.Services.AddSingleton(where);
 builder.Services.AddDbContext<Db>(o => Db.Use(o, where.Connection));

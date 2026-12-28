@@ -16,6 +16,8 @@ export type SizeForm = {
   key: string; id: string | null; label: string; sku: string; barcode: string; price: number | null; cost: number | null; reorderPoint: number; reorderQty: number; active: boolean; bin: string; prices: [number, number, number]; breaks: [number, number, number]
   baseStock: number; caseQty: number; case: Linked; substitute: Linked; tagAlong: Linked; shipWeight: number; commissionType: string; commission: number; maxCommission: number
   salePrice: number; saleFrom: string; saleTo: string; bonusBuy: number; bonusGet: number; inStock: number | null
+  /** For a new item: the EPCs read from its pieces. */
+  tags?: string[]
 }
 export type ItemForm = {
   name: string; categoryId: string; subCategory: string; taxRateId: string; kind: string; serviceType: string; unit: string; soldByWeight: boolean; trackExpiry: boolean; trackRfid: boolean; serialized: boolean; notes: string; saleMessage: string; receiptMessage: string; picture: string; active: boolean
@@ -39,12 +41,19 @@ export const toForm = (d: SavedItem): ItemForm => ({
 /** A copy for "Clone": the same item without what must be its own, such as the stock code, the barcode and the stock. */
 export const cloneOf = (f: ItemForm): ItemForm => ({ ...f, active: true, variants: f.variants.filter((v) => v.active).map((v) => newSize({ ...v, id: null, sku: '', barcode: '', inStock: null })) })
 
+/** A deleted item that comes back with a list. What the list says is newer than what was on file; what it leaves empty stays as it was. */
+export function broughtBack(old: ItemForm, id: string, line: { name: string; label: string; barcode: string; price: number | null; cost: number | null; reorderPoint: number; bin: string }, item: Partial<ItemForm>): ItemForm {
+  // When other sizes of it are still being sold, only this size is changed.
+  const whole = !old.active
+  return { ...old, ...(whole ? { name: line.name, ...item } : {}), active: true, variants: old.variants.map((v) => (v.id !== id ? v : { ...v, active: true, label: line.label || v.label, barcode: line.barcode || v.barcode, price: line.price ?? v.price, cost: line.cost || v.cost, reorderPoint: line.reorderPoint || v.reorderPoint, bin: line.bin || v.bin })) }
+}
+
 const NONE = '00000000-0000-0000-0000-000000000000'
 /** What the server is told. The picture goes only when it was changed, because it is the one heavy thing. */
 export const itemBody = (f: ItemForm, before?: ItemForm) => ({
   ...f, supplierId: f.suppliers[0]?.supplierId ?? null, picture: f.picture === (before?.picture ?? '') ? null : f.picture, suppliers: f.suppliers.map((s) => ({ supplierId: s.supplierId, code: s.code, cost: s.cost ?? 0 })), contents: f.kind === 'bundle' ? f.contents.map((c) => ({ variantId: c.variantId, qty: c.qty })) : null,
   variants: f.variants.map((v) => ({
-    id: v.id, label: v.label, sku: v.sku, barcode: v.barcode || null, price: v.price, cost: v.cost, reorderPoint: v.reorderPoint, reorderQty: v.reorderQty, active: v.active, inStock: v.inStock, bin: v.bin, price2: v.prices[0], price3: v.prices[1], price4: v.prices[2], break2: v.breaks[0], break3: v.breaks[1], break4: v.breaks[2],
+    id: v.id, label: v.label, sku: v.sku, barcode: v.barcode || null, price: v.price, cost: v.cost, reorderPoint: v.reorderPoint, reorderQty: v.reorderQty, active: v.active, inStock: v.inStock, tags: v.tags, bin: v.bin, price2: v.prices[0], price3: v.prices[1], price4: v.prices[2], break2: v.breaks[0], break3: v.breaks[1], break4: v.breaks[2],
     baseStock: v.baseStock, caseQty: v.caseQty, caseId: v.case?.id ?? NONE, substituteId: v.substitute?.id ?? NONE, tagAlongId: v.tagAlong?.id ?? NONE, shipWeight: v.shipWeight, commissionType: v.commissionType, commission: v.commission, maxCommission: v.maxCommission,
     salePrice: v.salePrice, saleFrom: v.salePrice ? v.saleFrom || null : null, saleTo: v.salePrice ? v.saleTo || null : null, bonusBuy: v.bonusBuy, bonusGet: v.bonusBuy ? v.bonusGet : 0,
   })),

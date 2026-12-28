@@ -36,6 +36,8 @@ export function parsePercent(text: string): number | null {
 
 const opts = (zone?: string) => (zone ? { timeZone: zone } : {})
 export const dateTime = (iso: string, zone?: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', ...opts(zone) })
+/** With the year, for paper that is kept. */
+export const dateTimeYear = (iso: string, zone?: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', ...opts(zone) })
 export const time = (iso: string, zone?: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', ...opts(zone) })
 /** A plain calendar date such as 2026-12-18, with no time zone involved. */
 export const day = (d: string, long = false) =>

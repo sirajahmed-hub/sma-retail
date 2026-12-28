@@ -20,7 +20,11 @@ public sealed class PretendReader : IAsyncDisposable
     /// <summary>Spoils the checksum of the next tag message.</summary>
     public volatile bool Garble;
     public volatile bool Silent;
+    /// <summary>The power it was given for a while. 0 when there is none, and then what it keeps counts.</summary>
     public volatile int Power, Connections;
+    /// <summary>What it keeps for antennas 1 to 4, how often that was written, and the least it takes.</summary>
+    public volatile int[] Kept = [30, 30, 30, 30];
+    public volatile int Writes, Least;
     /// <summary>Every beep setting it was sent. The real one writes each into its lasting memory.</summary>
     public readonly System.Collections.Concurrent.ConcurrentQueue<int> Beeps = new();
     /// <summary>The outputs that are switched on: 0, 3, 4, or 34 for both.</summary>
@@ -73,7 +77,13 @@ public sealed class PretendReader : IAsyncDisposable
                 switch (m.Command)
                 {
                     case 0x72: Say(6, 9); break;
+                    case 0x66 when m.Data[0] < 20: Say(0x48); break; // for a while only from 20 dBm
                     case 0x66: Power = m.Data[0]; Say(0x10); break;
+                    case 0x76 when m.Data.Any(p => p < Least): Say(0x48); break;
+                    case 0x76: Kept = [.. m.Data.Select(p => (int)p)]; Power = 0; Interlocked.Increment(ref Writes); Say(0x10); break;
+                    case 0x77:
+                        var now = Power > 0 ? [Power, Power, Power, Power] : Kept;
+                        Say([.. now.Distinct().Count() == 1 ? now[..1].Select(p => (byte)p) : now.Select(p => (byte)p)]); break;
                     case 0x7A: Beeps.Enqueue(m.Data[0]); Say(0x10); break;
                     case 0x61:
                         var others = Output == 34 ? 7 - m.Data[0] : Output == m.Data[0] ? 0 : Output;
@@ -84,7 +94,7 @@ public sealed class PretendReader : IAsyncDisposable
                     case 0x74: antenna = m.Data[0] + 1; Say(antenna > 4 ? (byte)0x47 : (byte)0x10); break;
                     case 0x89 when !Antennas.Contains(antenna): SentIntoNothing++; if (OwnCheck) Say(0x22); else Say((byte)(antenna - 1), 0, 40, 0, 0, 0, 0); break;
                     case 0x89:
-                        PowerAt[antenna] = Power;
+                        PowerAt[antenna] = Power > 0 ? Power : Kept[antenna - 1];
                         foreach (var (t, rssi) in Each is { } each ? each.GetValueOrDefault(antenna, []) : [.. Tags.Select(t => (t, -50))])
                         {
                             Say([(byte)(antenna - 1), 0x30, 0x00, .. Convert.FromHexString(t), (byte)(rssi + 129)]);

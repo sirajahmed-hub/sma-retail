@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { epcsIn, MOST, nextNumber, piecesBody, piecesIn, piecesMissing, tagsMissing } from '../src/lib/pieces'
+import { epcsIn, MOST, nextNumber, piecesBody, piecesIn, piecesMissing, tagsMissing, toName } from '../src/lib/pieces'
 
 describe('entering many pieces at once', () => {
   it('counts pieces only for whole quantities of things that are not weighed', () => {
@@ -41,5 +41,15 @@ describe('entering many pieces at once', () => {
     expect(nextNumber('SN-0099')).toBe('SN-0100')
     expect(nextNumber('999')).toBe('1000')
     expect(nextNumber('ABC')).toBe(null)
+  })
+
+  it('asks which pieces leave only when some stay', () => {
+    expect(toName(20, 5_000, 15_000)).toBe(5)
+    expect(toName(20, 20_000, 0)).toBe(0) // all of them leave, so every tag does
+    expect(toName(20, 5_000, 25_000)).toBe(0) // the pieces without a tag can have been the ones
+    expect(toName(20, 5_000, 17_000)).toBe(3)
+    expect(toName(37, 1_000, 34_000)).toBe(1) // never more than leave, also when the tags were too many before
+    expect(toName(0, 5_000, 15_000)).toBe(0)
+    expect(toName(20, 500, 19_500)).toBe(0)
   })
 })

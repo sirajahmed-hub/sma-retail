@@ -417,6 +417,33 @@ public sealed class RfidService(Db db, RfidFeed feed, TimeProvider clock)
         string Add(string epc) { db.RfidTags.Add(new RfidTag { Epc = epc, VariantId = v.Id, StoreId = storeId, Made = true, MoveId = moveId, CreatedAt = at, Expires = expires }); return epc; }
     }
 
+    // ---------- pieces that leave without a sale ----------
+
+    /// <summary>
+    /// Takes the tags off items that are not in stock any more, so that each tag can go on another piece. Returns how many for each item.
+    /// What was sold keeps its tag, and so does what is on its way to another store.
+    /// </summary>
+    public async Task<Dictionary<Guid, int>> Free(List<Guid> variants, Guid? storeId = null)
+    {
+        await db.SaveChangesAsync(); // the search below is in the database
+        var tags = await db.RfidTags.Where(t => variants.Contains(t.VariantId) && (storeId == null || t.StoreId == storeId) && (t.Status == "in-stock" || t.Status == "missing")).ToListAsync();
+        tags.ForEach(Free);
+        return tags.GroupBy(t => t.VariantId).ToDictionary(g => g.Key, g => g.Count());
+    }
+
+    /// <summary>The tags of exactly these pieces, which leave the stock together. Each has to be a piece of this item in this store.</summary>
+    public async Task<List<RfidTag>> Leaving(Guid storeId, Guid variantId, string[] raw, long qty)
+    {
+        var epcs = Epc.CleanAll(raw);
+        if (epcs.Count * 1000L > qty) throw new Refuse("epc.many", $"{epcs.Count} EPCs are chosen, but only {Money.ShowQty(qty)} leave the stock.");
+        var tags = await db.RfidTags.Where(t => epcs.Contains(t.Epc) && t.StoreId == storeId && t.VariantId == variantId && t.Status == "in-stock").ToListAsync();
+        if (tags.Count < epcs.Count) throw new Refuse("epc.other", $"{epcs.Except(tags.Select(t => t.Epc)).First()} is not a piece of this item in this store.");
+        return tags;
+    }
+
+    /// <summary>A free tag can be linked to any item again.</summary>
+    public static void Free(RfidTag t) { t.Status = "retired"; t.PickedAt = null; t.ClaimedBy = null; t.ClaimExpires = null; }
+
     // ---------- every piece in stock has an EPC ----------
 
     /// <summary>The most EPCs made by one change of stock. A slip of the finger in a quantity must not fill the database.</summary>

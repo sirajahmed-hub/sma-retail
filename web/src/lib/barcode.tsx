@@ -35,10 +35,14 @@ export function code39(text: string): string | null {
   return [...`*${text}*`].map((c) => c39.get(c)!).join('1')
 }
 
-export function Barcode({ value, height = 34, old }: { value: string; height?: number; old?: boolean }) {
+/** A receipt printer has 8 dots to a millimetre, so the thinnest bar is 3 of them, or 2 where the paper is too narrow for that. */
+export const barWidth = (units: number, paper: number) => (units * 0.375 <= paper ? units * 0.375 : units * 0.25 <= paper ? units * 0.25 : paper)
+
+/** `paper` is the room on a receipt in millimetres. Without it the barcode fills the box it is in. */
+export function Barcode({ value, height = 34, old, paper }: { value: string; height?: number; old?: boolean; paper?: number }) {
   const widths = (old ? code39(value) : null) ?? ean13(value) ?? code128(value)
   if (!widths) return <span className="mono">{value}</span>
   let x = 0, d = ''
   ;[...widths].forEach((w, i) => { if (i % 2 === 0) d += `M${x} 0h${w}v10h-${w}z`; x += Number(w) })
-  return <svg viewBox={`-10 0 ${x + 20} 10`} preserveAspectRatio="none" width="100%" height={height} shapeRendering="crispEdges" role="img" aria-label={`Barcode ${value}`}><path d={d} fill="#000" /></svg>
+  return <svg viewBox={`-10 0 ${x + 20} 10`} preserveAspectRatio="none" width={paper ? barWidth(x + 20, paper) + 'mm' : '100%'} height={height} shapeRendering="crispEdges" role="img" aria-label={`Barcode ${value}`}><path d={d} fill="#000" /></svg>
 }

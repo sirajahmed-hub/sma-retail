@@ -1,6 +1,10 @@
 // The codes Retail Plus could read, besides plain stock codes and barcodes.
 
 /** What a scanner or a person typed, ready to look up. Some Code 39 scanners also send the stars that start and end the barcode. */
+/** A 12-digit barcode is the same one as with a 0 in front. Some scanners send that 0 and Excel drops it, so the other way of writing it is tried too. */
+export const otherWriting = (code: string) => (/^0\d{12}$/.test(code) ? code.slice(1) : /^\d{12}$/.test(code) ? '0' + code : '')
+/** Store, till and a number of six digits, such as LHR-1-000312. */
+export const isReceiptNo = (raw: string) => /^[A-Z0-9]{2,6}-\d+-\d{6,}$/.test(cleanCode(raw))
 export const cleanCode = (raw: string) => { const t = raw.trim().toUpperCase(); return /^\*.+\*$/.test(t) ? t.slice(1, -1).trim() : t }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cleanEpc } from '../src/lib/epc'
 import { code128, code39, ean13, isEan13 } from '../src/lib/barcode'
-import { cleanCode, scaleLabel } from '../src/lib/codes'
+import { cleanCode, otherWriting, scaleLabel } from '../src/lib/codes'
 
 const widths = (s: string) => [...s].reduce((a, b) => a + Number(b), 0)
 
@@ -13,6 +13,12 @@ function scan128(bars: string) {
   for (let v = 0; v < 100; v++) all.set(code128(String(v).padStart(2, '0'))!.slice(6, 12), v)
   return symbols.map((s) => all.get(s))
 }
+
+it('knows a 12-digit barcode with and without the 0 in front', () => {
+  expect(otherWriting('0788821012029')).toBe('788821012029')
+  expect(otherWriting('788821012029')).toBe('0788821012029')
+  for (const c of ['8964001242567', '00788821012029', 'BBD-NUG-832', '12345678', '']) expect(otherWriting(c)).toBe('')
+})
 
 describe('barcodes', () => {
   it('has a different pattern of the right width for every Code 128 symbol', () => {

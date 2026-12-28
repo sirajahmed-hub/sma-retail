@@ -1,9 +1,10 @@
 'use client'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Go, NavLink, useSearchParams } from '../lib/nav'
-import { KeyRound, LockKeyhole, MonitorSmartphone, Plus, ShieldCheck, Smartphone } from 'lucide-react'
+import { KeyRound, LockKeyhole, Plus, ShieldCheck, Smartphone } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { ago, count, dateTime, day, percent, plural, time } from '../lib/format'
+import { tillAddresses } from '../lib/till-address'
 import { Btn, Check, Confirm, Field, FormModal, Modal, Notice, PAGE, Pager, PercentBox, SearchBox, Table, Tag, useToast, useTry } from '../lib/ui'
 import { actionName } from './actions'
 import { AntennaAdmin } from './Stock'
@@ -13,7 +14,7 @@ import { StoreField, useRange, useSession, ZoneField } from './session'
 function useTabs() {
   const { can } = useSession()
   const tabs: [string, string, boolean, ReactNode][] = [
-    ['staff', 'Staff', can('staff'), <Staff />], ['roles', 'Roles', can('staff'), <Roles />], ['hours', 'Hours worked', can('staff'), <Hours />], ['stores', 'Stores', can('settings'), <Stores />], ['tills', 'Tills', can('settings'), <Tills />], ['antennas', 'Antennas', can('settings') && can('rfid'), <AntennaAdmin />],
+    ['staff', 'Staff', can('staff'), <Staff />], ['roles', 'Roles', can('staff'), <Roles />], ['hours', 'Hours worked', can('staff'), <Hours />], ['stores', 'Stores', can('settings'), <Stores />], ['tills', 'Tills', can('settings'), <Tills />], ['antennas', 'RFID readers', can('settings'), <AntennaAdmin />],
     ['tax', 'Sales tax', can('settings'), <Taxes />], ['settings', 'Settings', can('settings'), <Settings />], ['audit', 'Audit log', can('audit'), <AuditLog />], ['backups', 'Backups', can('backup'), <Backups />]]
   return tabs.filter((t) => t[2])
 }
@@ -158,35 +159,36 @@ function Stores() {
   )
 }
 
+/** Where the till's own computer finds the till page. "localhost" is only ever this computer, so there the server says what the others have to type. */
+function TillAt({ urls }: { urls: string[] }) {
+  const at = tillAddresses(location, urls)
+  if (!at.length) return <Notice kind="warn">Other computers cannot reach this system yet. Start it with the setting Handhelds, for example https://*:5443.</Notice>
+  return <><p>On the till's computer, open {at.length > 1 ? 'one of these addresses' : 'this address'}:</p><div className="stack tight">{at.map((a) => <b key={a} className="mono">{a}</b>)}</div>
+    {at[0] !== location.origin + '/till' && <p className="small muted">Both computers must be on the same network. The browser there warns once, because the program made its own certificate.</p>}</>
+}
+
 type TillRow = { id: string; number: number; name: string; storeId: string; store: string; enrolled: boolean; here: boolean; lastSeenAt: string | null; lastSaleAt: string | null; lastReceiptSeq: number; openShift: string | null; silent: boolean }
 function Tills() {
-  const { stores, me, reload: again } = useSession()
+  const { stores, me } = useSession()
   const { data, loading, error, reload } = useApi<TillRow[]>('/admin/tills')
-  const [here, setHere] = useState<string[] | null>(null)
-  const say = useToast()
-  const away = data?.filter((t) => !t.here) ?? []
   const [add, setAdd] = useState<{ name: string; storeId: string } | null>(null)
-  const [code, setCode] = useState<{ name: string; code: string } | null>(null)
+  const [code, setCode] = useState<{ name: string; code: string; urls: string[] } | null>(null)
   const [open, setOpen] = useState<TillRow | null>(null)
   const [ask, setAsk] = useState<'block' | 'retire' | null>(null)
   const run = useTry()
   const closeAll = () => { setAsk(null); setOpen(null) }
   return (
     <>
-      <div className="page-head"><div><h1>Tills</h1><p>A till is any computer or tablet that sells. Each must be set up once with a code.</p></div><div className="row wrap">{away.length > 0 && <Btn icon={<MonitorSmartphone size={18} />} onClick={() => setHere(away.filter((t) => !t.enrolled).map((t) => t.id))}>Use in this browser</Btn>}<Btn look="primary" icon={<Plus size={18} />} onClick={() => setAdd({ name: `Till ${(data?.length ?? 0) + 1}`, storeId: me.storeId ?? stores[0].id })}>Add a till</Btn></div></div>
+      <div className="page-head"><div><h1>Tills</h1><p>A till runs on its own computer or tablet, not here. Press a till, then <b>Set up</b>, to get its address and code.</p></div><Btn look="primary" icon={<Plus size={18} />} onClick={() => setAdd({ name: `Till ${(data?.length ?? 0) + 1}`, storeId: me.storeId ?? stores[0].id })}>Add a till</Btn></div>
       <section className="card"><Table what={['till', 'tills']} rows={data} loading={loading} error={error} rowKey={(t) => t.id} onRow={setOpen} empty="No tills yet." cols={[{ head: 'Till', cell: (t) => <><span className="strong">{t.name}</span><div className="sub">{t.store}, number {t.number}</div></> }, { head: 'In touch', cell: (t) => (t.enrolled ? ago(t.lastSeenAt) : '') }, { head: 'Last sale', cell: (t) => (t.lastSaleAt ? ago(t.lastSaleAt) : '') }, { head: 'Receipts', n: true, cell: (t) => count(t.lastReceiptSeq) },
         { head: '', cell: (t) => <span className="row wrap" style={{ gap: 5 }}>{!t.enrolled ? <Tag kind="warn">Not set up</Tag> : t.silent ? <Tag kind="bad">No contact</Tag> : <Tag kind="good">Working</Tag>}{t.here && <Tag kind="info">This browser</Tag>}{t.openShift && <Tag kind="info">Open, {t.openShift}</Tag>}</span> }]} /></section>
-      {here && <FormModal title="Use in this browser" action="Allow" width={500} onClose={() => setHere(null)} disabled={here.length === 0} save={async () => { await api('/admin/tills/here', { body: { tillIds: here } }); reload(); await again(); say('Done. “Open the till” now asks which one.') }}>
-        <p className="muted">Choose the tills this browser may open. No codes are needed, and the till page asks which one to open.</p>
-        {away.map((t) => <Check key={t.id} checked={here.includes(t.id)} onChange={(on) => setHere(on ? [...here, t.id] : here.filter((x) => x !== t.id))}><b>{t.name}</b>, {t.store}{t.enrolled && <><br /><span className="small muted">Set up on another device or browser now. It stops working there, and sales it has not sent yet stay on it.</span></>}</Check>)}
-      </FormModal>}
-      {add && <FormModal title="Add a till" width={420} onClose={() => setAdd(null)} disabled={!add.name.trim() || !add.storeId} save={async () => { const r = await api<{ code: string }>('/admin/tills', { body: add }); setCode({ name: add.name, code: r.code }); reload() }}><Field label="Name"><input autoFocus data-first value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></Field><StoreField value={add.storeId} onChange={(storeId) => setAdd({ ...add, storeId })} /></FormModal>}
+      {add && <FormModal title="Add a till" width={420} onClose={() => setAdd(null)} disabled={!add.name.trim() || !add.storeId} save={async () => { const r = await api<{ code: string; urls: string[] }>('/admin/tills', { body: add }); setCode({ name: add.name, ...r }); reload() }}><Field label="Name"><input autoFocus data-first value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value })} /></Field><StoreField value={add.storeId} onChange={(storeId) => setAdd({ ...add, storeId })} /></FormModal>}
       {open && <Modal title={open.name} width={440} onClose={() => setOpen(null)}><div className="stack tight">
-        <Btn block look="primary" onClick={async () => { let c = ''; if (await run(async () => { c = (await api<{ code: string }>(`/admin/tills/${open.id}/code`, { method: 'POST' })).code })) { setCode({ name: open.name, code: c }); setOpen(null) } }}>{open.enrolled ? 'Set up on another device' : 'Set up'}</Btn>
+        <Btn block look="primary" onClick={async () => { const name = open.name; if (await run(async () => { setCode({ name, ...await api<{ code: string; urls: string[] }>(`/admin/tills/${open.id}/code`, { method: 'POST' }) }) })) setOpen(null) }}>{open.enrolled ? 'Set up on another device' : 'Set up'}</Btn>
         {open.enrolled && <Btn block onClick={() => setAsk('block')}>Device lost or stolen: block it</Btn>}<Btn block onClick={() => setAsk('retire')}>Remove this till</Btn></div></Modal>}
       {ask === 'block' && open && <Confirm title={`Block ${open.name}?`} action="Block" onClose={() => setAsk(null)} onYes={async () => { await api(`/admin/tills/${open.id}/block`, { method: 'POST' }); closeAll(); reload() }}><p>The device stops working at once. Any sales on it that were not sent yet stay on that device and can only be sent if it is set up again.</p></Confirm>}
       {ask === 'retire' && open && <Confirm title={`Remove ${open.name}?`} action="Remove" onClose={() => setAsk(null)} onYes={async () => { await api(`/admin/tills/${open.id}/retire`, { method: 'POST' }); closeAll(); reload() }}><p>It can no longer sell. Its past sales stay in all reports.</p></Confirm>}
-      {code && <Modal title={`Set up ${code.name}`} width={440} onClose={() => setCode(null)} footer={<Btn look="primary" onClick={() => { setCode(null); reload() }}>Done</Btn>}><div className="stack" style={{ textAlign: 'center' }}><p>On the till, open <b>{location.origin}/till</b> and type this code. It works once, for 15 minutes.</p><div className="display mono" style={{ textAlign: 'center', letterSpacing: '.12em' }}>{code.code}</div></div></Modal>}
+      {code && <Modal title={`Set up ${code.name}`} width={440} onClose={() => setCode(null)} footer={<Btn look="primary" onClick={() => { setCode(null); reload() }}>Done</Btn>}><div className="stack"><TillAt urls={code.urls} /><p>Then type this code there. It works once, for 15 minutes.</p><div className="display mono" style={{ textAlign: 'center', letterSpacing: '.12em' }}>{code.code}</div></div></Modal>}
     </>
   )
 }

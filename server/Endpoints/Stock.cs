@@ -5,7 +5,8 @@ using SmaRetail.Services;
 
 namespace SmaRetail.Endpoints;
 
-public record AdjustBody(Guid StoreId, Guid VariantId, long Qty, string Reason);
+/// <summary>Epcs: which pieces leave, when their tags are known.</summary>
+public record AdjustBody(Guid StoreId, Guid VariantId, long Qty, string Reason, string[]? Epcs = null);
 /// <param name="Pieces">Pieces whose EPC or serial number was read or typed.</param>
 /// <param name="Make">How many more pieces get a new EPC from the system.</param>
 public record AddBody(Guid StoreId, Guid VariantId, long Qty, string Reason, PieceIn[]? Pieces = null, int Make = 0, DateOnly? Expires = null, string? BatchNo = null);
@@ -105,11 +106,16 @@ public static class StockEndpoints
             var v = await Single(db, b.VariantId);
             var level = await s.Level(b.StoreId, v.Id);
             if (level.OnHand + b.Qty < 0) throw new Refuse("stock.insufficient", $"There are only {Money.ShowQty(level.OnHand)} in stock.");
+            // The tags of the pieces that leave come off, so they can go on something else. When nothing is left, that is all of them.
+            var leaving = b.Epcs is { Length: > 0 } ? await rfid.Leaving(b.StoreId, v.Id, b.Epcs, -b.Qty) : [];
             var entry = Guid.CreateVersion7();
-            await s.Move(b.StoreId, v.Id, b.Qty, "adjust", null, me.UserId, reason, id: entry);
+            await s.Move(b.StoreId, v.Id, b.Qty, "adjust", null, me.UserId, reason, id: entry,
+                read: leaving.Where(t => t.Expires != null).GroupBy(t => t.Expires!.Value).ToDictionary(g => g.Key, g => g.Count() * 1000L));
+            leaving.ForEach(RfidService.Free);
+            var free = leaving.Count + (b.Qty < 0 && level.OnHand == 0 ? (await rfid.Free([v.Id], b.StoreId)).GetValueOrDefault(v.Id) : 0);
             await rfid.Settle(b.StoreId, v.Id, entry);
-            await audit.Write("stock.adjusted", v.Sku, $"{Money.ShowQty(b.Qty)}: {reason}", b.StoreId);
-            return Results.NoContent();
+            await audit.Write("stock.adjusted", v.Sku, $"{Money.ShowQty(b.Qty)}: {reason}" + (free > 0 ? $", {free} tags free" : ""), b.StoreId);
+            return new { level.OnHand, Free = free };
         }).Needs(Perm.Stock);
 
         // More of an item. Each piece can come with its own EPC: read or typed, or made here.
@@ -204,7 +210,10 @@ public static class StockEndpoints
             var counted = c.Lines.Where(l => l.Counted != null).ToList();
             if (counted.Count == 0) throw new Refuse("count.empty", "Nothing has been counted yet.");
             var changed = 0;
-            foreach (var l in counted)
+            // An item that was deleted after the count began has no stock any more, whatever was counted.
+            var ids = counted.Select(l => l.VariantId).ToList();
+            var gone = (await db.Variants.Where(v => ids.Contains(v.Id) && !v.Active).Select(v => v.Id).ToListAsync()).ToHashSet();
+            foreach (var l in counted.Where(l => !gone.Contains(l.VariantId)))
             {
                 // Sales made while counting are kept: only the difference found is applied.
                 var diff = l.Counted!.Value - l.Expected;
@@ -320,7 +329,7 @@ public static class StockEndpoints
             {
                 s.Id, s.Code, s.Name, s.FirstName, s.LastName, s.Title, s.Company, s.Address1, s.Address2, s.City, s.State, s.Zip, s.Country, s.Phone, s.Ext, s.Fax, s.Mobile, s.Email, s.Website, s.ClientType,
                 s.Birthday, s.LastPurchase, s.LastMailing, s.Flagged, s.AccountNo, s.DiscountBp, s.CreditLimit, s.Notes, s.Active,
-                Picture = await db.Photos.Where(p => p.OwnerId == id).Select(p => p.Data).FirstOrDefaultAsync() ?? "",
+                Picture = Photo.Address(await db.Photos.Where(p => p.OwnerId == id).Select(p => p.Data).FirstOrDefaultAsync()),
             };
         }).Needs(Perm.Purchasing, Perm.Money);
 

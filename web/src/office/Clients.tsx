@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react'
-import { Plus, Printer, RotateCcw, Tags, Trash2 } from 'lucide-react'
+import { Plus, Printer, RotateCcw, Trash2 } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { ClientEntry, clientChanges, clientNamed, ClientPhones, ClientTerms, ClientWho, Group, LEVELS, PhotoBox, type Client } from '../lib/client'
 import { count, dateTime, day, money, percent, plural, qty, rs } from '../lib/format'
 import { Grid, useRows, type GridCol } from '../lib/grid'
 import { useSearchParams } from '../lib/nav'
-import { Btn, Confirm, Field, FormModal, IntBox, MoneyBox, Notice, PercentBox, Seg, Table, Tag, usePrint, useToast, useTry } from '../lib/ui'
+import { ticksSaved } from '../lib/pick'
+import { Btn, Field, FormModal, IntBox, MoneyBox, Notice, PercentBox, Seg, Table, Tag, usePrint, useToast, useTry } from '../lib/ui'
 import { PaymentDialog } from './pay'
 import { SaleDetail } from './Sales'
 import { useSession } from './session'
 import { StatementDialog } from './statement'
-import { allRows, Browse, CloseTool, commonTools, HelpBox, ListSheet, RecordWindow, SaveBar, saveCsv, useRecord, useSheet, type Flagged, type Sheet } from './window'
+import { DeleteRows, SELECTING, allRows, Browse, CloseTool, commonTools, HelpBox, ListSheet, RecordWindow, SaveBar, saveCsv, useRecord, useSheet, type Flagged, type Sheet } from './window'
 
 // The CLIENTS and SUPPLIERS windows. Both have the same columns in Retail Plus, so they are one window with two names.
 
@@ -43,9 +44,9 @@ const clientCols: GridCol<Party>[] = [...base.slice(0, 3), { key: 'balance', hea
 const supplierCols: GridCol<Party>[] = [base[2], { key: 'number', head: 'Code', w: 90, cell: (c) => c.code }, base[0], base[1], { key: 'balance', head: 'You Owe', w: 104, n: true, cell: (c) => owes(c.owed) }, { key: 'items', head: 'Items', w: 68, n: true, cell: (c) => c.items || '' }, ...base.slice(3).filter((c) => c.key !== 'birthday')]
 
 const CLIENTS = (mayFlag: boolean): Sheet<Party> => ({ path: '/clients', kind: 'clients', cols: clientCols, sort: 'last', mayFlag, name: ['client', 'clients'],
-  by: [['', 'Anything'], ['last', 'Last name'], ['first', 'First name'], ['company', 'Company'], ['phone', 'Phone'], ['city', 'City'], ['account', 'Acct. no.']], show: [['', 'Everyone'], ['owing', 'Only who owe'], ['flagged', 'Only ticked'], ['off', 'Only deleted']] })
+  by: [['', 'Anything'], ['last', 'Last name'], ['first', 'First name'], ['company', 'Company'], ['phone', 'Phone'], ['city', 'City'], ['account', 'Acct. no.']], show: [['', 'Everyone'], ['owing', 'Only who owe'], ['flagged', 'Only selected'], ['off', 'Only deleted']] })
 const SUPPLIERS = (mayFlag: boolean): Sheet<Party> => ({ path: '/suppliers/browse', kind: 'suppliers', cols: supplierCols, sort: 'company', mayFlag, name: ['supplier', 'suppliers'],
-  by: [['', 'Anything'], ['company', 'Company'], ['last', 'Last name'], ['phone', 'Phone'], ['city', 'City'], ['account', 'Acct. no.']], show: [['', 'Everyone'], ['owing', 'Only whom you owe'], ['flagged', 'Only ticked'], ['off', 'Only deleted']] })
+  by: [['', 'Anything'], ['company', 'Company'], ['last', 'Last name'], ['phone', 'Phone'], ['city', 'City'], ['account', 'Acct. no.']], show: [['', 'Everyone'], ['owing', 'Only whom you owe'], ['flagged', 'Only selected'], ['off', 'Only deleted']] })
 
 type Tab = 'browse' | 'detail' | 'history' | 'options' | 'items'
 type Open = 'new' | 'del' | 'help' | 'labels' | 'statement' | null
@@ -88,12 +89,11 @@ function Parties({ supplier }: { supplier?: boolean }) {
     <RecordWindow title={supplier ? 'SUPPLIERS' : 'CLIENTS'} sub={tab !== 'browse' && rec.data?.name} tabs={tabs} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go }} tools={[
       CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
       { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [
-        [`This ${what}`, () => here && void run(async () => { const f = await api<Full>(`${path}/${here.id}`); print(<PartySheet p={f} business={business} supplier={supplier} />) })], [`The ${what} list`, () => void run(list)], ['An envelope', () => here && print(<div className="envelope"><small>{business}</small><address>{postal(here).map((l, i) => <div key={i}>{l}</div>)}</address></div>)],
+        [`This ${what}`, () => here && void run(async () => { const f = await api<Full>(`${path}/${here.id}`); print(<PartySheet p={f} business={business} supplier={supplier} />) })], [`The ${what} list`, () => void run(list)], ['Address labels', () => setOpen('labels')], ['An envelope', () => here && print(<div className="envelope"><small>{business}</small><address>{postal(here).map((l, i) => <div key={i}>{l}</div>)}</address></div>)],
         ...(supplier ? [] : [['Account statements', () => setOpen('statement')] as [string, () => void]]), ['Save the list as a file (CSV)', () => void run(csv)]] },
-      { text: 'Labels', icon: <Tags size={19} />, off: !s.rows.total, act: () => setOpen('labels'), title: 'Mailing and shipping labels' },
       common.flags, common.find, common.sort, common.split,
       may && { text: 'New', icon: <Plus size={19} />, act: () => setOpen('new') },
-      may && { text: here && !here.active ? 'Put back' : 'Del', icon: here && !here.active ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: !here || rec.dirty, act: () => setOpen('del') },
+      may && { text: here && !here.active ? 'Put back' : 'Del', icon: here && !here.active ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: !here || rec.dirty, act: () => void ticksSaved().then(() => setOpen('del')), title: here && !here.active ? `Put back the selected ${what}s` : `Delete the selected ${what}s` },
       common.top, common.bott, common.help]}>
       {tab === 'browse' ? <Browse s={{ ...s, setAt: go }} off={(r) => !r.active} onOpen={() => here && setTab('detail')} empty={s.find.q ? `Nobody matches “${s.find.q}”.` : s.show ? 'Nobody to show here.' : supplier ? 'No suppliers yet. Press New to add the first one.' : 'No clients yet. Press New to add the first one. The till can add them too.'}
         foot={(s.rows.info as { owed?: number } | undefined)?.owed ? <span>They owe <b className="num">{rs((s.rows.info as unknown as { owed: number }).owed)}</b></span> : null} />
@@ -116,13 +116,13 @@ function Parties({ supplier }: { supplier?: boolean }) {
         </div>}
 
       {open === 'new' && <ClientEntry office supplier={supplier} terms types={types} taxNames={taxNames} onClose={() => setOpen(null)} onSave={async (b) => { await api(path, { body: b }); const name = String(b.company || [b.firstName, b.lastName].filter(Boolean).join(' ')); say(`${name} added`); setOpen(null); setTab('browse'); s.setShow(''); s.look({ q: name, by: '' }); s.reload(); newTypes() }} />}
-      {open === 'del' && here && <Confirm title={here.active ? `Delete ${here.name}?` : `Put ${here.name} back?`} action={here.active ? 'Delete' : 'Put back'} look={here.active ? 'danger' : 'primary'} onClose={() => setOpen(null)} onYes={async () => { await api(`/${what}s/${here.id}/active`, { body: { active: !here.active } }); s.reload(); rec.reload() }}>
-        <p>{here.active ? `${here.name} leaves the lists and the tills. Everything already sold or paid stays on record, and you can put them back: press Select, then “Show only deleted”.` : 'They can be used again, with everything as it was.'}</p></Confirm>}
+      {open === 'del' && here && <DeleteRows here={here} path={tab === 'browse' ? sheet.path : null} to={`/${what}s/active`} what={[what, what + 's']} name={(r) => r.name} cells={(r) => [r.phone || r.mobile, supplier ? (r.owed ? `You owe ${money(r.owed)}` : '') : r.balance ? `Owes ${money(r.balance)}` : '']}
+        about={(gone) => (gone ? 'They can be used again, with everything as it was.' : 'They leave the lists and the tills. Everything already sold or paid stays on record, and you can put them back: press Select, then “Show only deleted”.')} onClose={() => setOpen(null)} onDone={() => { s.reload(); rec.reload() }} />}
       {open === 'labels' && <MailLabels get={chosen} what={what} onPrint={print} onClose={() => setOpen(null)} />}
       {open === 'statement' && <StatementDialog customer={tab === 'browse' ? undefined : here && { id: here.id, name: here.name }} onPrint={print} onClose={() => setOpen(null)} />}
       {open === 'help' && <HelpBox title={supplier ? 'Suppliers' : 'Clients'} onClose={() => setOpen(null)}>
         <p><b>Browse</b> lists everybody. Click a heading to sort by it. Type in <b>Look For</b> to find someone. Press Enter or double-click to open them.</p>
-        <p><b>Select</b>: click the box in front of people to tick them. Labels{!supplier && ' and statements'} are then printed for the ticked ones only.</p>
+        <p><b>Select</b>: yellow rows are selected. {SELECTING} Address labels{!supplier && ' and statements'}, in the Print menu, are then printed for the selected ones only.</p>
         <p><b>Detail</b> has the name and address, <b>History</b> what was bought and paid, and <b>Options</b> {supplier ? 'the discount they give you and a photo' : 'the price level, discount, tax and ship-to address'}.</p>
         <p><b>Del</b> takes somebody off the lists. Nothing that was sold is lost.</p></HelpBox>}
       {paper}
@@ -145,7 +145,7 @@ function MailLabels({ get, what, onPrint, onClose }: { get: () => Promise<Party[
       const rows = await get()
       onPrint(<div className="mail-labels">{rows.flatMap((r) => Array.from({ length: n! }, (_, k) => <div key={r.id + k}>{(kind === 'ship' && r.shipTo ? r.shipTo.split('\n') : postal(r)).map((l, i) => <div key={i}>{l}</div>)}</div>))}</div>)
     }}>
-      <p className="muted">Prints the ticked {what}s. When none is ticked, everyone in the list is printed. Each label is 66 × 34 mm.</p>
+      <p className="muted">Prints the selected {what}s. When none is selected, everyone in the list is printed. Each label is 66 × 34 mm.</p>
       {what === 'client' && <Seg label="Kind of label" value={kind} onChange={setKind} options={[['mail', 'Mailing labels'], ['ship', 'Shipping labels']]} />}
       <Field label="How many of each"><IntBox data-first="" value={n} onChange={setN} /></Field>
     </FormModal>

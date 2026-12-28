@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { actAsTill, api, ApiError, Offline, query } from '../lib/api'
-import { cleanCode, scaleLabel } from '../lib/codes'
+import { cleanCode, otherWriting, scaleLabel } from '../lib/codes'
 import { cleanEpc } from '../lib/epc'
 import type { Alarm } from '../lib/alarm'
 import { dateIn } from '../lib/format'
@@ -31,8 +31,8 @@ export type TillReader = { here: number; problem: string | null; at: string[] }
 export function readerTrouble(reader: TillReader | null, till: string): string | null {
   if (!reader) return null
   if (reader.here > 0) return reader.problem && `The reader of this till does not work now. ${reader.problem}`
-  if (!reader.at.length) return 'This till has no reader. An admin adds one in the office: Stock, RFID, Readers.'
-  return `${till} has no reader. The reader is set to ${reader.at.join(' and ')}. To use it here, an admin opens the office: Stock, RFID, Readers, presses the reader and chooses ${till}.`
+  if (!reader.at.length) return 'This till has no reader. An admin adds one in the office: Admin, RFID readers.'
+  return `${till} has no reader. The reader is set to ${reader.at.join(' and ')}. To use it here, an admin opens the office: Admin, RFID readers, presses the reader and chooses ${till}.`
 }
 
 /** One thing that can be sold. taxBp is null when no tax rate is set, and then it cannot be sold. */
@@ -54,7 +54,7 @@ export type Sold = {
   id: string; receiptNo: string; kind: string; soldAt: string; cashier: string; customer: string | null; gross: number; discount: number; tax: number; total: number; rounding: number
   lines: { id: string; description: string; qty: number; unitPrice: number; discount: number; discountName: string; taxBp: number; tax: number; total: number; returned?: number; epcs?: string; serials?: string; variantId?: string; guessed?: string[]; message?: string }[]
   billTo?: string; shipTo?: string; note?: string
-  payments: Payment[]; voided?: boolean; shiftId?: string; tillId?: string; change?: number; tendered?: number
+  payments: Payment[]; voided?: boolean; shiftId?: string; tillId?: string; till?: string; change?: number; tendered?: number
 }
 export type FeedItem = { key: number; epc: string; text: string; state: 'added' | 'refused' | 'unknown' | 'seen'; at: number; why?: string }
 /** What the reader read a moment ago and the till did not add, in one sentence for the cashier. Null when there is nothing to tell. */
@@ -406,7 +406,7 @@ export class Till {
   private setCart(next: Cart) { const cart = this.reprice(next); this.set({ cart }); void setValue('cart', cart) }
   edit(p: Partial<Cart>) { this.setCart({ ...this.state.cart, ...p }) }
 
-  find(code: string) { return this.byCode.get(cleanCode(code)) }
+  find(raw: string) { const code = cleanCode(raw); return this.byCode.get(code) ?? this.byCode.get(otherWriting(code)) }
 
   /** A label from the scale: what it is, its price, and the weight that price stands for. Text means it is one, but it cannot be sold. */
   scale(raw: string): { good: Good; qty: number; total: number } | string | null {
@@ -733,7 +733,7 @@ export class Till {
       shipTo: cart.shipTo || null, note: cart.saleNote || null, orders: cart.lines.flatMap((l) => (l.orderId ? [l.orderId] : [])),
     }
     const sold: Sold = {
-      id, receiptNo, kind: 'sale', soldAt: data.soldAt, cashier: user.fullName, customer: cart.customer?.name ?? null, gross: p.gross, discount: p.discount, tax: p.tax, total: p.total, rounding, payments, shiftId: shift.id, tillId: till.id, tendered, billTo: cart.billTo, shipTo: cart.shipTo, note: cart.saleNote,
+      id, receiptNo, kind: 'sale', soldAt: data.soldAt, cashier: user.fullName, customer: cart.customer?.name ?? null, gross: p.gross, discount: p.discount, tax: p.tax, total: p.total, rounding, payments, shiftId: shift.id, tillId: till.id, till: till.name, tendered, billTo: cart.billTo, shipTo: cart.shipTo, note: cart.saleNote,
       change: tendered === undefined ? 0 : tendered - (payments.find((x) => x.method === 'cash')?.amount ?? 0), lines: lines.map((l) => ({ ...l, message: this.byId.get(l.variantId)?.receiptMessage || undefined, epcs: l.epcs.join(','), serials: l.epcs.map((e) => this.serialOf(e)).filter(Boolean).join(', ') })),
     }
     // The sale, its receipt number and the empty cart are saved together, before anything else happens.

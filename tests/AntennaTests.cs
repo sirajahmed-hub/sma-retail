@@ -85,7 +85,7 @@ public class AntennaTests(Shop shop)
         // Not by someone who may not set up readers.
         Assert.Equal(401, (int)(await till.Http.Send(HttpMethod.Delete, "/rfid/readers/" + id)).Status);
         (await (await shop.Office("Supervisor", shop.Lahore)).Http.Send(HttpMethod.Delete, "/rfid/readers/" + id)).Is(403, "auth.denied");
-        (await (await shop.Office("Stock keeper", shop.Islamabad)).Http.Send(HttpMethod.Delete, "/rfid/readers/" + id)).Is(403, "store.denied");
+        (await (await shop.Office("Stock keeper", shop.Islamabad)).Http.Send(HttpMethod.Delete, "/rfid/readers/" + id)).Is(403, "auth.denied");
         Assert.Equal("Old gate", (string?)(await One(id))["name"]);
         (await owner.Send(HttpMethod.Delete, "/rfid/readers/" + id)).Ok();
         Assert.DoesNotContain((await owner.Get("/rfid/readers")).Ok().Body!.AsArray(), r => (Guid)r!["id"]! == id);
@@ -232,16 +232,25 @@ public class AntennaTests(Shop shop)
     }
 
     [Fact]
-    public async Task The_range_of_one_antenna_and_a_try_of_the_alarm()
+    public async Task Only_an_admin_sets_the_range_and_tries_the_alarm()
     {
         var owner = await shop.OwnerNow();
         await using var reader = new PretendReader { Antennas = [1, 4], Each = [] };
         var (id, _) = await Add(Body(reader.Address, [Job(1, "stock"), Job(4, "door")], siren: 4));
         await Until(async () => (string?)(await One(id))["state"]?["kind"] == "on", "the reader");
         var keeper = (await shop.Office("Stock keeper", shop.Lahore)).Http;
-        (await keeper.Post($"/rfid/readers/{id}/range", new { power = 22, antenna = 1 })).Ok();
-        Assert.Equal(["22", "26"], (await One(id))["jobs"]!.AsArray().Select(j => j!["power"]!.ToString())); // the other one gets a range too, or it would send with 22
-        (await owner.Post($"/rfid/readers/{id}/range", new { power = 22, antenna = 2 })).Is(404, "not.found");
+        object With(int first, int second) => Body(reader.Address, [Job(1, "stock", null, first), Job(4, "door", null, second)], siren: 4);
+        foreach (var who in new[] { keeper, (await shop.Office("Manager", shop.Lahore)).Http })
+        {
+            (await who.Put($"/rfid/readers/{id}", With(22, 26))).Is(403, "auth.denied");
+            (await who.Post("/rfid/readers", With(22, 26))).Is(403, "auth.denied");
+            (await who.Post("/rfid/readers/test", new { address = reader.Address })).Is(403, "auth.denied");
+            (await who.Send(HttpMethod.Delete, $"/rfid/readers/{id}")).Is(403, "auth.denied");
+            (await who.Post($"/rfid/readers/{id}/siren")).Is(403, "auth.denied");
+            (await who.Get("/rfid/readers")).Ok(); // to read with it, they still see it
+        }
+        (await owner.Put($"/rfid/readers/{id}", With(22, 26))).Ok();
+        Assert.Equal(["22", "26"], (await One(id))["jobs"]!.AsArray().Select(j => j!["power"]!.ToString()));
         await Until(() => Task.FromResult(reader.PowerAt.GetValueOrDefault(1) == 22 && reader.PowerAt.GetValueOrDefault(4) == 26), "the new ranges");
         await Until(async () => (string?)(await One(id))["state"]?["kind"] == "on", "the reader again");
         (await (await shop.Office("Supervisor", shop.Lahore)).Http.Post($"/rfid/readers/{id}/siren")).Is(403, "auth.denied");
@@ -249,6 +258,50 @@ public class AntennaTests(Shop shop)
         await Until(() => Task.FromResult(reader.Output == 4), "the siren on port 4");
         await Off(id);
         (await owner.Post($"/rfid/readers/{id}/siren")).Is(400, "reader.siren");
+    }
+
+    [Fact]
+    public async Task Under_20_dBm_the_reader_keeps_the_setting_and_it_is_written_only_when_it_changes()
+    {
+        var owner = await shop.OwnerNow();
+        await using var reader = new PretendReader { Antennas = [1, 2], Tags = [Shop.Epc()] };
+        object With(int first, int second) => Body(reader.Address, [Job(1, "stock", null, first), Job(2, "door", null, second)]);
+        async Task Reads(int first, int second)
+        {
+            reader.PowerAt.Clear();
+            await Until(() => Task.FromResult(reader.PowerAt.GetValueOrDefault(1) == first && reader.PowerAt.GetValueOrDefault(2) == second), $"reading with {first} and {second} dBm");
+        }
+        var (id, _) = await Add(With(20, 33));
+        await Reads(20, 33);
+        Assert.Equal(0, reader.Writes); // from 20 dBm on, its memory is left alone
+
+        (await owner.Put($"/rfid/readers/{id}", With(3, 33))).Ok();
+        await Reads(3, 33);
+        Assert.Equal((1, "3,33"), (reader.Writes, string.Join(',', reader.Kept[..2])));
+        // The line breaks and comes back. The reader kept it, so it is not written again.
+        await reader.Unplug();
+        await Until(async () => (string?)(await One(id))["state"]?["kind"] == "problem", "the break to be seen");
+        reader.PlugIn();
+        await Reads(3, 33);
+        Assert.Equal(1, reader.Writes);
+
+        (await owner.Put($"/rfid/readers/{id}", With(26, 33))).Ok();
+        await Reads(26, 33);
+        Assert.Equal(1, reader.Writes);
+        // The same low setting once more: what it was given for a while must not stay in force.
+        (await owner.Put($"/rfid/readers/{id}", With(3, 33))).Ok();
+        await Reads(3, 33);
+        (await owner.Put($"/rfid/readers/{id}", With(2, 33))).Is(400, "reader.power");
+        (await owner.Put($"/rfid/readers/{id}", With(34, 33))).Is(400, "reader.power");
+        await Off(id);
+
+        // One that does not go that low goes on reading with the least it can, and says so.
+        await using var other = new PretendReader { Antennas = [1], Tags = [Shop.Epc()], Least = 20 };
+        var (second, _) = await Add(Body(other.Address, [Job(1, "stock", null, 5)]));
+        await Until(() => Task.FromResult(other.PowerAt.GetValueOrDefault(1) == 20), "reading with 20 dBm");
+        await Until(async () => ((string?)(await One(second))["state"]?["text"])?.Contains("does not go below 20 dBm") == true, "the note");
+        Assert.Equal(0, other.Writes);
+        await Off(second);
     }
 
     [Fact]

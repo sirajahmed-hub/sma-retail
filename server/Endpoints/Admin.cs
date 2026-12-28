@@ -8,7 +8,6 @@ namespace SmaRetail.Endpoints;
 
 public record StoreBody(string Code, string Name, string? Address, string? Phone, string? TaxNumber, string TimeZone, string? Currency, bool PricesIncludeTax, long CashRounding, string? ReceiptFooter, bool Active,
     string? Address2 = null, string? City = null, string? State = null, string? Zip = null, string? Country = null, string? Fax = null);
-public record TillsHereBody(Guid[] TillIds);
 public record TillBody(Guid StoreId, string Name);
 public record TaxBody(string Name, int RateBp, bool Active, int? Number = null);
 public record UserBody(string UserName, string FullName, string? StaffCode, Guid RoleId, Guid? StoreId, bool Active, string? Phone = null);
@@ -64,41 +63,23 @@ public static class AdminEndpoints
             });
         }).Needs(Perm.Settings, Perm.Reports, Perm.Rfid);
 
-        admin.MapPost("/tills", async (TillBody b, Db db, Current me, Audit audit, TimeProvider clock) =>
+        admin.MapPost("/tills", async (TillBody b, Db db, Current me, Audit audit, TimeProvider clock, Handhelds network) =>
         {
             me.NeedStore(b.StoreId);
             var number = (await db.Tills.Where(t => t.StoreId == b.StoreId).Select(t => (int?)t.Number).MaxAsync() ?? 0) + 1;
             var t = new Till { StoreId = b.StoreId, Number = number, Name = Common.Text(b.Name, "The till name", 60) };
             db.Tills.Add(t);
             await audit.Write("till.added", t.Name, "", t.StoreId);
-            return new { t.Id, Code = NewEnrolCode(t, clock) };
+            return new { t.Id, Code = NewEnrolCode(t, clock), Urls = network.Urls() };
         }).Needs(Perm.Settings);
 
-        admin.MapPost("/tills/{id:guid}/code", async (Guid id, Db db, Current me, Audit audit, TimeProvider clock) =>
+        admin.MapPost("/tills/{id:guid}/code", async (Guid id, Db db, Current me, Audit audit, TimeProvider clock, Handhelds network) =>
         {
             var t = await FindTill(db, me, id);
             await audit.Write("till.code", t.Name, "New set-up code", t.StoreId);
-            return new { Code = NewEnrolCode(t, clock) };
+            return new { Code = NewEnrolCode(t, clock), Urls = network.Urls() };
         }).Needs(Perm.Settings);
 
-        // Lets this browser open these tills without typing their codes. Making a code and typing it here needs the same right.
-        admin.MapPost("/tills/here", async (TillsHereBody b, HttpContext ctx, Db db, Current me, Audit audit, TimeProvider clock) =>
-        {
-            if (b.TillIds is not { Length: > 0 and <= 20 }) throw new Refuse("till.choose", "Choose between 1 and 20 tills.");
-            var now = clock.GetUtcNow().UtcDateTime;
-            var keys = TillKeys.Kept(ctx, me);
-            foreach (var id in b.TillIds.Distinct().Where(id => me.Tills.All(t => t.Id != id)))
-            {
-                var t = await FindTill(db, me, id);
-                if (t.Retired) throw Refuse.NotFound("That till");
-                keys.Add(TillKeys.Make(t, now));
-                await audit.Write("till.enrolled", t.Name, "In an office browser", t.StoreId);
-            }
-            TillKeys.Write(ctx, keys);
-            return Results.NoContent();
-        }).Needs(Perm.Settings);
-
-        // For a lost or stolen device: it stops working at its next request.
         admin.MapPost("/tills/{id:guid}/block", async (Guid id, Db db, Current me, Audit audit) =>
         {
             var t = await FindTill(db, me, id);

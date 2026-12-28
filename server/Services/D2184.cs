@@ -56,7 +56,9 @@ public readonly record struct D2184Message(byte Command, byte[] Data)
 public sealed partial class D2184Reader : IDisposable
 {
     public const int DefaultPort = 4001;
-    private const byte Version = 0x72, WorkAntenna = 0x74, PowerForNow = 0x66, ReadTags = 0x89, WriteOutput = 0x61, Beeper = 0x7A, FrequencyRegion = 0x79, ReturnLoss = 0x7E;
+    /// <summary>What a D2184B can be set to, in dBm, and the least it takes for a while only. Below that there is only the setting it keeps.</summary>
+    public const int LeastPower = 3, MostPower = 33, LeastForNow = 20;
+    private const byte Version = 0x72, WorkAntenna = 0x74, PowerForNow = 0x66, PowerForGood = 0x76, PowerNow = 0x77, ReadTags = 0x89, WriteOutput = 0x61, Beeper = 0x7A, FrequencyRegion = 0x79, ReturnLoss = 0x7E;
     private const byte Success = 0x10, NoAntenna = 0x22, NoTag = 0x36, NoSuchAntenna = 0x47;
     /// <summary>With less than this many dB nearly all of the signal comes back, so the socket is empty. A real reader gave 0 to 3 for empty sockets and 22 with its antenna.</summary>
     private const int EmptyBelow = 5;
@@ -128,6 +130,26 @@ public sealed partial class D2184Reader : IDisposable
     {
         await Send(PowerForNow, [(byte)dbm], stop);
         if (await Answer(PowerForNow, stop) is { Data: not [Success] } m) throw Refused(m);
+    }
+
+    /// <summary>
+    /// Gives each of these antennas its power for good, also under 20 dBm. The reader writes it into its lasting memory, which wears, so nothing is sent when it is set like that already.
+    /// With <paramref name="always"/> it is sent anyway: a power that was set for a while hides what the reader keeps. False when the reader does not take it.
+    /// </summary>
+    public async Task<bool> KeepPower(IReadOnlyDictionary<int, int> dbm, bool always, CancellationToken stop)
+    {
+        if (await Powers(stop) is not { } was) return false;
+        byte[] want = [.. was.Select((p, i) => (byte)dbm.GetValueOrDefault(i + 1, p))];
+        if (!always && want.SequenceEqual(was)) return true;
+        await Send(PowerForGood, want, stop);
+        return await Answer(PowerForGood, stop) is { Data: [Success] } && await Powers(stop) is { } now && want.SequenceEqual(now);
+    }
+
+    /// <summary>The power of antennas 1 to 4. The reader says one number when all are the same.</summary>
+    private async Task<byte[]?> Powers(CancellationToken stop)
+    {
+        await Send(PowerNow, [], stop);
+        return (await Answer(PowerNow, stop)).Data switch { [<= MostPower and var one] => [one, one, one, one], { Length: 4 } each => each, _ => null };
     }
 
     /// <summary>When it beeps: 0 never, 1 after every round, 2 for every tag. The reader keeps this when it is switched off, so it is not sent more often than needed.</summary>

@@ -20,7 +20,9 @@ public record ClientBody(string? Name = null, string? FirstName = null, string? 
 /// <summary>Clients and suppliers. Retail Plus had one window for both, and so one set of rules serves the office and the till.</summary>
 public sealed partial class ClientService(Db db, Numbers numbers, Audit audit, Current me, TimeProvider clock)
 {
-    private const int BiggestPicture = 200_000;
+    private const int BiggestPicture = 150_000;
+    /// <summary>An item's picture is a thumbnail of about 2 KB, and never more than 5 KB: there can be millions of items.</summary>
+    public const int BiggestThumbnail = 5 * 1024;
 
     public async Task<Customer> Add(ClientBody b)
     {
@@ -64,14 +66,24 @@ public sealed partial class ClientService(Db db, Numbers numbers, Audit audit, C
     }
 
     /// <summary>Saves, replaces or removes a photo. Null leaves it as it is, and "" removes it.</summary>
-    public static async Task Keep(Db db, Guid owner, string? picture)
+    public static async Task Keep(Db db, Guid owner, string? picture, int most = BiggestPicture)
     {
         if (picture is null) return;
-        if (picture != "" && (picture.Length > BiggestPicture || !PhotoData().IsMatch(picture))) throw new Refuse("photo.kind", "That picture cannot be used. Choose a JPG or PNG photo.");
+        var data = picture == "" ? [] : Picture(picture, most);
         var kept = await db.Photos.FindAsync(owner);
         if (picture == "") { if (kept is not null) db.Photos.Remove(kept); }
-        else if (kept is null) db.Photos.Add(new Photo { OwnerId = owner, Data = picture, ChangedAt = DateTime.UtcNow });
-        else (kept.Data, kept.ChangedAt) = (picture, DateTime.UtcNow);
+        else if (kept is null) db.Photos.Add(new Photo { OwnerId = owner, Data = data, ChangedAt = DateTime.UtcNow });
+        else (kept.Data, kept.ChangedAt) = (data, DateTime.UtcNow);
+    }
+
+    private static byte[] Picture(string address, int most)
+    {
+        static Refuse Big() => new("photo.big", "That picture is too big to keep. Refresh this page, so that it makes pictures small, and choose it again.");
+        if (address.Length > most * 4L / 3 + 40) throw Big();
+        var data = new byte[address.Length];
+        if (!PhotoData().IsMatch(address) || !Convert.TryFromBase64String(address[(address.IndexOf(',') + 1)..], data, out var size) || Photo.Kind(data[..size]) is null)
+            throw new Refuse("photo.kind", "That picture cannot be used. Choose a JPG or PNG photo.");
+        return size > most ? throw Big() : data[..size];
     }
 
     private Task Keep(Guid owner, string? picture) => Keep(db, owner, picture);

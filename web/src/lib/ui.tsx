@@ -167,7 +167,9 @@ export function useTry() {
 
 // ---------- dialogs ----------
 
-export function Modal({ title, onClose, children, footer, width, fixed }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; fixed?: boolean }) {
+export function Modal({ title, onClose, children, footer, width, fixed, corner }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; fixed?: boolean
+  /** What stands at the right of the title, such as "1 of 30" with its arrows. */
+  corner?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   useEffect(() => {
@@ -182,7 +184,7 @@ export function Modal({ title, onClose, children, footer, width, fixed }: { titl
   return createPortal(
     <dialog ref={ref} className="modal" aria-labelledby={id} style={{ ['--w' as string]: width ? width + 'px' : undefined }}
       onCancel={(e) => { e.preventDefault(); if (!fixed) onClose() }}>
-      <header><h2 id={id}>{title}</h2>{!fixed && <Btn look="quiet" size="small" square aria-label="Close" icon={<X size={19} />} onClick={onClose} />}</header>
+      <header><h2 id={id}>{title}</h2>{corner && <div className="row corner">{corner}</div>}{!fixed && <Btn look="quiet" size="small" square aria-label="Close" icon={<X size={19} />} onClick={onClose} />}</header>
       <div className="body">{children}</div>
       {footer && <footer>{footer}</footer>}
     </dialog>, document.body)
@@ -277,14 +279,14 @@ function useOnPaper() {
 /** How many rows a page of a list has. */
 export const PAGE = 10
 /** Under a list that comes in pages: how many there are, and the pages to press. */
-export function Pager({ page, total, what, onPage }: { page: number; total: number; what: [string, string]; onPage: (p: number) => void }) {
+export function Pager({ page, total, what, onPage, note }: { page: number; total: number; what: [string, string]; onPage: (p: number) => void; note?: ReactNode }) {
   const pages = Math.max(1, Math.ceil(total / PAGE)), gone = page >= pages
   useEffect(() => { if (gone) onPage(pages - 1) }, [gone]) // eslint-disable-line -- the last rows of the last page were sold or removed
   if (!total) return null
   const from = page * PAGE + 1
   return (
     <nav className="pager no-print" aria-label="Pages">
-      <span className="num"><b>{count(from)} to {count(Math.min(total, from + PAGE - 1))}</b> of {plural(total, ...what)}</span>
+      <span className="num"><b>{count(from)} to {count(Math.min(total, from + PAGE - 1))}</b> of {plural(total, ...what)}</span>{note}
       {pages > 1 && <div className="row">
         <Btn size="small" disabled={page === 0} onClick={() => onPage(page - 1)}>Back</Btn>
         {pageNumbers(page, pages).map((p, i) => (p === null ? <span key={'gap' + i} className="muted">…</span> : <Btn key={p} size="small" look={p === page ? 'primary' : 'quiet'} aria-label={`Page ${p + 1}`} aria-current={p === page ? 'page' : undefined} onClick={() => onPage(p)}>{count(p + 1)}</Btn>))}

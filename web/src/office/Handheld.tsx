@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { Smartphone } from 'lucide-react'
 import { useApi } from '../lib/api'
-import { pairing, type Pairing } from '../lib/handheld'
+import { HANDHELD, pairing, type Pairing } from '../lib/handheld'
 import { Qr } from '../lib/qr'
 import { Btn, Modal, Notice } from '../lib/ui'
 
 /** Connects the app on a C72 to this server. The QR code has the address and the code of the certificate, but no password. */
 export function HandheldButton() {
   const [open, setOpen] = useState(false)
-  return <><Btn icon={<Smartphone size={18} />} onClick={() => setOpen(true)}>Connect a C72</Btn>{open && <Connect onClose={() => setOpen(false)} />}</>
+  return HANDHELD && <><Btn icon={<Smartphone size={18} />} onClick={() => setOpen(true)}>Connect a C72</Btn>{open && <Connect onClose={() => setOpen(false)} />}</>
 }
 
 function Connect({ onClose }: { onClose: () => void }) {

@@ -167,7 +167,7 @@ function NewOrder({ onClose, onMade }: { onClose: () => void; onMade: (d: Draft 
       <div className="grid2"><Field label="Supplier" help={method === 'blank' ? undefined : 'All makes one order for each supplier.'}><select value={supplierId} onChange={(e) => setSupplier(e.target.value)}><option value="">{method === 'blank' ? 'Choose a supplier' : 'All suppliers'}</option>{suppliers?.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
         <div className="field"><span>Department</span><CategorySelect label="Department" value={categoryId} onChange={setCategory} categories={categories} all="All departments" /></div></div>
       <StoreField value={storeId} onChange={setStoreId} label="Deliver to" />
-      <Check checked={flagged} onChange={setFlagged}>Only items ticked in Inventory</Check>
+      <Check checked={flagged} onChange={setFlagged}>Only items selected in Inventory</Check>
     </FormModal>
   )
 }
@@ -176,7 +176,7 @@ function NewOrder({ onClose, onMade }: { onClose: () => void; onMade: (d: Draft 
 function Shipment({ order, onClose, onDone }: { order: Full; onClose: () => void; onDone: () => void }) {
   const { today } = useSession()
   const due = order.lines.filter((l) => l.received < l.qty)
-  const [got, setGot] = useState(() => Object.fromEntries(due.map((l) => [l.id, { qty: (l.qty - l.received) as number | null, batchNo: '', expires: '', from: 'give' as Source, rows: [] as PieceRow[] }])))
+  const [got, setGot] = useState(() => Object.fromEntries(due.map((l) => [l.id, { qty: (l.qty - l.received) as number | null, batchNo: '', expires: '', from: 'read' as Source, rows: [] as PieceRow[] }])))
   const [invoice, setInvoice] = useState('')
   const [pay, setPay] = useState(addDays(today, 30))
   const [extra, setExtra] = useState<number | null>(null)
@@ -205,7 +205,7 @@ function Shipment({ order, onClose, onDone }: { order: Full; onClose: () => void
         {!!got[l.id].qty && (!l.trackExpiry || got[l.id].expires) && <OlderFirst storeId={order.storeId} variantId={l.variantId} expires={got[l.id].expires} />}
         {entering === l.id && pieces(l) > 0 && <PieceRows variantId={l.variantId} storeId={order.storeId} n={pieces(l)} from={got[l.id].from} onFrom={(from) => put(l.id, { from })} serialized={l.serialized} rows={got[l.id].rows} onRows={(r) => put(l.id, { rows: r })} />}
       </div>)}
-      <div className="stack tight"><Check checked={flag} onChange={setFlag}>Tick these items in Inventory, so their labels can be printed there</Check>{flag && <Check checked={others} onChange={setOthers}>Take the ticks off all other items first</Check>}</div>
+      <div className="stack tight"><Check checked={flag} onChange={setFlag}>Select these items in Inventory, so their labels can be printed there</Check>{flag && <Check checked={others} onChange={setOthers}>Take the ticks off all other items first</Check>}</div>
       {missing && <Notice>{itemName(missing)} needs a serial number for each piece.</Notice>}{!missing && dateless && <Notice>{itemName(dateless)} needs an expiry date.</Notice>}{!missing && !dateless && unread && <Notice>{`${itemName(unread)}: ${plural(tagsMissing(got[unread.id].rows, pieces(unread), 'read'), 'tag')} not read yet.`}</Notice>}
     </FormModal>
   )
