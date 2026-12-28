@@ -1,14 +1,10 @@
 import { useState } from 'react'
 import { LogOut } from 'lucide-react'
-import { ChangePassword, ProfileForm, type Profile } from '../lib/account'
+import { ChangePassword, ProfileForm, usesOffice, type Profile } from '../lib/account'
 import { messageOf, useApi } from '../lib/api'
 import { Btn, Field, Modal, Notice, Seg, useToast } from '../lib/ui'
 import { setTheme, theme, type Theme } from '../lib/theme'
 import { till, useTill } from './engine'
-
-/** Permissions used only at the till. Anyone with another one also signs in to the office with a password. */
-const TILL = ['sell', 'discount', 'price', 'return', 'void', 'oversell', 'drawer']
-export const usesOffice = (perms: string[]) => perms.some((p) => !TILL.includes(p))
 
 export function ProfileDialog({ onClose, onLogOut }: { onClose: () => void; onLogOut: () => void }) {
   const { user: u, till: here, catalog } = useTill()
@@ -18,7 +14,7 @@ export function ProfileDialog({ onClose, onLogOut }: { onClose: () => void; onLo
   const { data, error, reload } = useApi<{ user: (Profile & { userName: string; role: string; kind: string }) | null }>(u?.offline ? null : '/state')
   if (!u) return null
   const me = data?.user?.kind === 'till' ? data.user : null
-  const office = u.perms.some((p) => !TILL.includes(p))
+  const office = usesOffice(u.perms)
   return (
     <Modal title="My profile" width={470} onClose={onClose} footer={<><Btn icon={<LogOut size={17} />} onClick={onLogOut}>Log out</Btn><Btn look="primary" onClick={onClose}>Done</Btn></>}>
       <div className="stack">
@@ -26,7 +22,7 @@ export function ProfileDialog({ onClose, onLogOut }: { onClose: () => void; onLo
           <div><div className="strong" style={{ fontSize: '1.1rem' }}>{u.fullName}</div><div className="small muted">{me && `${me.role}. `}Staff number {u.staffCode}</div></div></div>
         {u.offline ? <Notice kind="warn">You signed in without a connection. To change your details or PIN, log out and sign in again when it is online.</Notice>
           : !me ? (error ? <Notice kind="warn">{error}</Notice> : <div className="loading" />) : <>
-            <Seg label="Profile" value={tab} onChange={setTab} options={[['details', 'Details'], ['pin', 'Till PIN'], ...(office ? [['password', 'Office password'] as ['password', string]] : [])]} />
+            <Seg label="Profile" value={tab} onChange={setTab} options={[['details', 'Details'], ['pin', 'Change PIN'], ...(office ? [['password', 'Change password'] as ['password', string]] : [])]} />
             {tab === 'details' && <ProfileForm key={me.fullName + me.phone} value={me} save={async (p) => { await till.saveProfile(p); say('Details saved'); reload() }} />}
             {tab === 'pin' && <ChangePin />}
             {tab === 'password' && <><p className="muted">For signing in to the office as {me.userName}.</p><ChangePassword onDone={() => say('Password changed. Other devices were signed out.')} /></>}

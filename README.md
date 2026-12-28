@@ -115,16 +115,37 @@ The proxy must be on the same computer as the program. Otherwise the program doe
 
 SQL Server can be on another computer. Then `Server=` in the connection is that computer's name, its certificate should be a real one (remove `TrustServerCertificate=true`), and the backup folder must be one that both computers can write to.
 
+### The till as a desktop program
+
+`SMA Retail Till.exe` opens the till in a window of its own, without a browser's bars. Make it on the shop's computer, with SMA Retail running and Node installed:
+
+```
+node desktop/build-till.mjs
+```
+
+- **On the shop's computer**, a double-click also starts SMA Retail when it is off. Its black window has to stay open. The file finds the program by its folder, so make it again when that folder moves.
+- **On another Windows 10 or 11 computer** in the shop's network, copy the file there. It only talks to the computer it was made for, by its certificate, so there is no warning to click away. Port 5443 has to be open in the Windows firewall of the shop's computer. If nothing answers, it asks for the address.
+- **The first time** it asks for a set-up code: Admin, Tills, press the till, **Set up**. A till works in one place at a time, so finish the open sale in the browser before you move the till to the program.
+- Without a connection it goes on selling, as the till in the browser does.
+
+It needs Microsoft Edge or Chrome, and keeps its own sign-in, apart from the browser's. The file is not signed, so Windows can ask before it runs on another computer. It holds your shop's addresses: git leaves it out, and it should not be shared outside the shop.
+
 ## Your own account
 
 Everyone can change their own name, phone, PIN and password.
 
-- **At the till:** press your name at the top right. **Log out**, beside it, is also the F12 key. If a shift is open or a sale is not finished, it tells you first. An unfinished sale stays on the till. After five minutes with nobody there, the till logs out by itself.
-- **In the office:** press your name at the bottom left.
+- **At the till:** press your name at the top right, then **Change PIN** or **Change password**. **Log out**, beside it, is also the F12 key. If a shift is open or a sale is not finished, it tells you first. An unfinished sale stays on the till. After five minutes with nobody there, the till logs out by itself.
+- **In the office:** press **Change password** at the bottom left, or your name above it.
 
-Changing a PIN or password needs the old one and a connection. Your user name, staff number, role and store are changed by whoever manages staff, in Admin, Staff. There an admin also sets how many cashiers there can be, up to 99,999. A forgotten PIN or password is reset there too.
+Changing a PIN or password needs the old one and a connection. Your user name, staff number, role and store are changed by whoever manages staff, in Admin, Staff. There an admin also sets how many cashiers there can be, up to 99,999.
 
 Each person signs in only at tills of their own store. Admins, who have no single store, can use any till.
+
+### Passwords of other people
+
+In Admin, Staff, an admin presses **Change password** beside a person, or **Change PIN** for a cashier. The old one is not needed, so this also helps someone who forgot it or was locked out after wrong tries. They are signed out everywhere, and the change is in the audit log, without the password itself. Unless you take the tick off, they choose a password of their own the first time they sign in with it.
+
+**Add a person** asks for these at once: a till PIN for someone who only sells, a password for someone who works in the office. Cashiers have no password, because they sign in at the till with their staff number and PIN.
 
 ## Stores
 
@@ -135,7 +156,7 @@ Each person signs in only at tills of their own store. Admins, who have no singl
 Inventory, Clients, Suppliers, Orders and Invoices work like the windows of Retail Plus. Each has a row of tools at the top and a **Browse** tab with every record.
 
 - Click a heading to sort by it. Type in **Look For**, and choose with **Find By** what to look in. That column comes to the front, and the list is sorted by it with the blanks last. **Anything** puts the list back.
-- Rows are selected as in Excel, and every selected row is yellow. A click selects one row. Shift and a click, or Shift and an arrow key, selects all rows in between, also over several pages. Ctrl and a click, or the box in front of a row, adds one. The box above them all, or Ctrl+A, selects everything found on every page, up to 5,000 when the list shows only some. A plain click starts again. The number selected is under the list. Deleting, labels, price changes and printing use the selected rows. They are kept on the server and are the same for everybody who uses the shop.
+- Rows are selected as in Excel, and every selected row is yellow. A click selects one row. Shift and a click, or Shift and an arrow key, selects all rows in between, also over several pages. Ctrl and a click, or the box in front of a row, adds one. The box above them all, or Ctrl+A, selects the rows of the page that is open, and what is selected on other pages stays. **Select all** under the list selects everything found on every page, up to 5,000 when the list shows only some. A plain click starts again. The number selected is under the list. Deleting, labels, price changes and printing use the selected rows. They are kept on the server and are the same for everybody who uses the shop.
 - Enter or a double-click opens the record in the other tabs. Change it there and press **Save**.
 - **Split** shows the list twice, to look at two places in it.
 - **Del** switches a record off. It stays on record and can be put back. A deleted item has no stock and no tags any more.
@@ -177,7 +198,20 @@ Every item has three codes:
 
 Lists of items have a **Find by** choice: SKU, Barcode, Description, Dept, Supplier or EPC. Part of a word or number is enough. EPC also finds serial numbers. What you choose comes to the front and sorts the list, before anything is typed.
 
-The till shows no display of items. Type a name and press Enter, or press F2, for the **Find Item** window. **Find By** there chooses what to look in, and sorts the list by it.
+What begins with the typed letters comes alone: `sa` gives Sabroso and Safeguard, not every item with "sa" in the middle. Only when no name begins with it do the other words count, so `sauce` finds Ranch Sauce. Every search at the till and in the office works like this: items, stock, EPCs, clients, suppliers, orders, invoices and staff. For people the first name, the last name and the company count alike. Only the activity log always shows everything with the text in it.
+
+The till shows no display of items. Type a name and press Enter, or press F2, for the **Find Item** window. Its one box looks in names, SKUs, barcodes, departments, suppliers and EPCs. The marked item is shown under the list with its picture, price, stock and place.
+
+**With a barcode scanner.** Any USB scanner works that types like a keyboard, which is how they come. Nothing has to be set up, also when it presses no Enter after the number. A barcode holds only its number. The system finds the item by it:
+
+| Where you scan | What happens |
+|---|---|
+| The till | The item goes into the sale, one more for each scan |
+| Find Item at the till | The item is shown and not sold. Enter adds it |
+| Any page of the office | A window shows the item: picture, price, codes, and how many were added, sold and are left |
+| A box that asks for an item, such as in Add stock | The item is chosen |
+
+A scan never lands in a box for an amount, and never presses a button.
 
 **Find Client** (F5, then F2) lists every client with all columns, and shows everything about the marked one beside the list. F5 to F9 choose what to search in: Name, Company, Cust No., Phone or Email. F10 is Edit, F2 History, F3 New.
 

@@ -9,13 +9,19 @@ import { PAGE, Pager } from './ui'
 // The sheet every browse window of Retail Plus is made of: thousands of rows, many columns, one row marked.
 // Only the rows on the screen are drawn, so a shop with fifty thousand items scrolls as easily as one with fifty.
 
-export type GridCol<T> = { key: string; head: string; top?: ReactNode; w: number; n?: boolean; mid?: boolean; grow?: boolean; tint?: boolean; sort?: boolean; cell: (r: T) => ReactNode }
+export type GridCol<T> = { key: string; head: string; /** What stands at the top instead of the name. It is told which rows are on the page. */ top?: (from: number, to: number) => ReactNode; w: number; n?: boolean; mid?: boolean; grow?: boolean; tint?: boolean; sort?: boolean; cell: (r: T) => ReactNode }
 
 export const ROW = 34
 const HEAD = 34, SPARE = 8
 
-/** Where the mark goes for a key, or null when the key is not one of ours. */
+/** No row is marked. A sheet in pages still has to know which page is open, so this says it: below 0, and different for each page. */
+export const unmarked = (page = 0) => -1 - page * PAGE
+/** The page a sheet is on, with a row marked or without. */
+export const pageOf = (at: number, count: number) => Math.min(Math.floor((at < 0 ? -1 - at : at) / PAGE), Math.max(0, Math.ceil(count / PAGE) - 1))
+
+/** Where the mark goes for a key, or null when the key is not one of ours. Without a mark, the first key goes to the first row in sight. */
 export function gridKey(key: string, at: number, count: number, page = 12): number | null {
+  if (at < 0) return /^(Arrow(Down|Up)|Page(Down|Up))$/.test(key) ? (count ? Math.min(-1 - at, count - 1) : at) : null
   const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + page, PageUp: at - page }[key]
   return to === undefined ? null : Math.min(Math.max(to, 0), Math.max(0, count - 1))
 }
@@ -27,10 +33,10 @@ type GridProps<T> = {
   need?: (first: number, last: number) => void; empty: ReactNode; off?: (r: T) => boolean; quiet?: boolean; className?: string
   /** Counts the times the list changed by itself. Someone reading further down is not pulled back to the mark then. */
   fresh?: number
-  /** What the rows are called. The sheet then comes in pages, and the mark goes to the page that is opened. */
+  /** What the rows are called. The sheet then comes in pages. Opening one marks nothing on it. */
   paged?: [string, string]
-  /** Several rows can be selected, as in Excel. Without any, the marked row is the selected one. */
-  select?: { n: number; on: (r: T) => boolean; all: () => void; none: () => void }
+  /** Several rows can be selected, as in Excel. Without any, the marked row is the selected one. Nothing is marked until someone does it. */
+  select?: { n: number; on: (r: T) => boolean; /** Selects the rows of one page. */ page: (from: number, to: number) => void; all: () => void; none: () => void }
 }
 
 export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc, onSort, need, empty, off, quiet, className = '', fresh = 0, paged, select }: GridProps<T>) {
@@ -39,7 +45,7 @@ export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc,
   const [view, setView] = useState({ first: 0, last: 30 })
   // The page is the one the mark is on. The second pane of a split sheet has a page of its own.
   const [own, setOwn] = useState(0)
-  const page = !paged ? 0 : quiet ? Math.min(own, Math.max(0, Math.ceil(count / PAGE) - 1)) : Math.floor(Math.max(0, at) / PAGE)
+  const page = !paged ? 0 : quiet ? Math.min(own, Math.max(0, Math.ceil(count / PAGE) - 1)) : pageOf(at, count)
   const base = page * PAGE, end = paged ? Math.min(count, base + PAGE) : count
   const look = useCallback(() => {
     const el = box.current
@@ -74,8 +80,8 @@ export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc,
   const wide = cols.reduce((s, c) => s + c.w, 0)
   const many = !!select && select.n > 0
   const keys = (e: Press) => {
-    if (select && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); select.all(); return }
-    if (select && e.key === ' ') { e.preventDefault(); if (count) onAt(at, 'box'); return }
+    if (select && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); select.page(base, end); return }
+    if (select && e.key === ' ') { e.preventDefault(); if (count && at >= 0) onAt(at, 'box'); return }
     const to = e.key === 'Home' ? 0 : e.key === 'End' ? count - 1 : gridKey(e.key, at, count, paged ? PAGE : Math.max(1, Math.floor(((box.current?.clientHeight ?? 400) - HEAD) / ROW) - 1))
     if (to !== null) { e.preventDefault(); onAt(to, e.shiftKey ? 'grow' : 'one') } else if (e.key === 'Enter' && onOpen) { const r = row(at); if (r) { e.preventDefault(); onOpen(r, at) } }
   }
@@ -91,7 +97,7 @@ export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc,
       <div style={{ minWidth: wide }}>
         <div className="grid-head" role="row" style={columns}>{cols.map((c) => (
           <div key={c.key} role="columnheader" aria-sort={sort === c.key ? (desc ? 'descending' : 'ascending') : undefined} className={kind(c)}>
-            {onSort && c.sort !== false ? <button type="button" tabIndex={-1} onClick={() => onSort(c.key)}>{c.head}{sort === c.key && (desc ? <ChevronDown size={14} /> : <ChevronUp size={14} />)}</button> : c.top ?? c.head}</div>))}</div>
+            {onSort && c.sort !== false ? <button type="button" tabIndex={-1} onClick={() => onSort(c.key)}>{c.head}{sort === c.key && (desc ? <ChevronDown size={14} /> : <ChevronUp size={14} />)}</button> : c.top ? c.top(base, end) : c.head}</div>))}</div>
         {count === 0 ? <div className="grid-none">{empty}</div> : <div className="grid-rows" style={{ height: (paged ? Math.min(count, PAGE) : count) * ROW }}>
           {Array.from({ length: Math.max(0, last - first + 1) }, (_, k) => first + k).map((i) => {
             const r = row(i)
@@ -101,8 +107,8 @@ export function Grid<T>({ label, cols, count, row, at, onAt, onOpen, sort, desc,
       </div>
     </div>
   )
-  return paged ? <div className="paged">{sheet}<Pager page={page} total={count} what={paged} onPage={(p) => (quiet ? setOwn(p) : onAt(p * PAGE, 'look'))}
-    note={many && <span className="picked"><b className="num">{number(select.n)} selected</b><button type="button" className="linkish" onClick={select.none}>Clear</button></span>} /></div> : sheet
+  return paged ? <div className="paged">{sheet}<Pager page={page} total={count} what={paged} onPage={(p) => (quiet ? setOwn(p) : onAt(unmarked(p), 'look'))}
+    note={many && <span className="picked"><b className="num">{number(select.n)} selected</b>{select.n < count && <button type="button" className="linkish" onClick={select.all}>Select all {number(count)}</button>}<button type="button" className="linkish" onClick={select.none}>Clear</button></span>} /></div> : sheet
 }
 
 /** A long list that the server hands out in pages. Rows not here yet are asked for when they come into sight. */

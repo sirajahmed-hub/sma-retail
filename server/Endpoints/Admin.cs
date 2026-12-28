@@ -12,7 +12,11 @@ public record TillBody(Guid StoreId, string Name);
 public record TaxBody(string Name, int RateBp, bool Active, int? Number = null);
 public record UserBody(string UserName, string FullName, string? StaffCode, Guid RoleId, Guid? StoreId, bool Active, string? Phone = null);
 public record RoleBody(string Name, string[] Permissions, bool RequireTwoFactor);
+/// <summary>Someone new, with what they sign in with the first time. Without a password the program makes one that works once.</summary>
+public record NewPersonBody(string UserName, string FullName, string? StaffCode, Guid RoleId, Guid? StoreId, bool Active, string? Phone = null, string? Pin = null, string? Password = null, bool Keep = false) : UserBody(UserName, FullName, StaffCode, RoleId, StoreId, Active, Phone);
 public record ResetPin(string Pin);
+/// <summary>A new password for someone else. Unless they may keep it, they choose their own at the next sign-in.</summary>
+public record ResetPassword(string? Password = null, bool Keep = false);
 
 public static class AdminEndpoints
 {
@@ -195,6 +199,12 @@ public static class AdminEndpoints
                 var like = Common.Like(w);
                 people = people.Where(u => EF.Functions.Like(u.FullName, like) || EF.Functions.Like(u.UserName, like) || EF.Functions.Like(u.StaffCode, like) || EF.Functions.Like(u.Phone, like) || EF.Functions.Like(u.Role!.Name, like));
             }
+            if (Common.Words(q) is { Length: > 0 } words)
+            {
+                var (start, second) = (Common.Start(q!), people);
+                foreach (var word in words.Select(Common.Word)) second = second.Where(u => EF.Functions.Like(" " + u.FullName, word) || EF.Functions.Like(" " + u.Role!.Name, word));
+                people = await people.Best(people.Where(u => EF.Functions.Like(u.FullName, start) || EF.Functions.Like(u.UserName, start) || EF.Functions.Like(u.StaffCode, start) || EF.Functions.Like(u.Phone, start)), second);
+            }
             var rows = await people.OrderBy(u => u.FullName).ThenBy(u => u.Id).Page(page, size, 200).Select(u => new
             {
                 u.Id, u.UserName, u.FullName, u.Phone, u.StaffCode, u.RoleId, Role = u.Role!.Name, u.StoreId, u.Active, u.TotpEnabled, HasPin = u.PinHash != null, HasPassword = u.PasswordHash != "", u.LastSignInAt, u.LockedUntil,
@@ -203,13 +213,13 @@ public static class AdminEndpoints
             return new { Total = await people.CountAsync(), Rows = rows, Cashiers = await settings.Cashiers(), Most = await settings.Number("staff.cashiers") };
         }).Needs(Perm.Staff);
 
-        admin.MapPost("/users", async (UserBody b, Db db, Current me, Audit audit, SettingsStore settings) =>
+        admin.MapPost("/users", async (NewPersonBody b, Db db, Current me, Audit audit, SettingsStore settings) =>
         {
             var u = new User();
             await Fill(u, b, db, me, settings);
             db.Users.Add(u);
-            var once = Secrets.NewCode(16);
-            u.PasswordHash = Secrets.Hash(once); u.MustChangePassword = true;
+            var once = Give(u, b.Password, b.Keep);
+            if (!string.IsNullOrEmpty(b.Pin)) { Secrets.CheckPin(b.Pin); u.PinHash = Secrets.Hash(b.Pin); }
             await audit.Write("staff.added", u.UserName, u.FullName, u.StoreId);
             return new { u.Id, u.StaffCode, Password = once }; // shown once; must be changed at first sign-in
         }).Needs(Perm.Staff);
@@ -228,14 +238,14 @@ public static class AdminEndpoints
             return Results.NoContent();
         }).Needs(Perm.Staff);
 
-        admin.MapPost("/users/{id:guid}/password", async (Guid id, Db db, Current me, Audit audit) =>
+        admin.MapPost("/users/{id:guid}/password", async (Guid id, ResetPassword? b, Db db, Current me, Audit audit) =>
         {
             var u = await FindUser(db, me, id);
             if (id == me.UserId) throw new Refuse("staff.self", "Change your own password in My account.");
-            var once = Secrets.NewCode(16);
-            u.PasswordHash = Secrets.Hash(once); u.MustChangePassword = true; u.LockedUntil = null; u.FailedCount = 0;
+            var once = Give(u, b?.Password, b?.Keep ?? false);
+            u.LockedUntil = null; u.FailedCount = 0;
             await db.Sessions.Where(s => s.UserId == id).ExecuteDeleteAsync();
-            await audit.Write("staff.password", u.UserName, "One-time password given", u.StoreId);
+            await audit.Write("staff.password", u.UserName, u.MustChangePassword ? "Works once, then they choose their own" : "They can keep it", u.StoreId);
             return new { Password = once };
         }).Needs(Perm.Staff);
 
@@ -332,6 +342,16 @@ public static class AdminEndpoints
         if (me.User!.StoreId is { } s && u.StoreId != s) throw new Refuse("store.denied", "That person does not work at your store.", 403);
         if (!u.Role!.PermissionSet().IsSubsetOf(me.Perms)) throw new Refuse("auth.denied", "That person's role can do more than yours, so you cannot change their account.", 403);
         return u;
+    }
+
+    /// <summary>Gives someone the typed password, or one made here, which is returned to be shown once.</summary>
+    private static string? Give(User u, string? typed, bool keep)
+    {
+        var made = string.IsNullOrEmpty(typed) ? Secrets.NewCode(16) : null;
+        if (made is null) Secrets.CheckPassword(typed!, u.UserName);
+        u.PasswordHash = Secrets.Hash(made ?? typed!);
+        u.MustChangePassword = made is not null || !keep;
+        return made;
     }
 
     private static async Task NeedAnOwner(Db db)

@@ -417,6 +417,73 @@ public class SecurityTests(Shop shop)
     }
 
     [Fact]
+    public async Task An_admin_changes_anyones_password_and_everyone_their_own()
+    {
+        var owner = await shop.OwnerNow();
+        Task<Answer> In(string userName, string password, Browser? b = null) => (b ?? shop.NewBrowser()).Post("/auth/signin", new { userName, password });
+        var p = await shop.Office("Manager");
+        var path = $"/admin/users/{p.Id}/password";
+
+        // The same rules as for a password of one's own, and a refused one changes nothing.
+        foreach (var weak in (string[])["short", "aaaaaaaaaaaaaa", "password123456", p.UserName + "-long-enough"]) Assert.Equal(400, (int)(await owner.Post(path, new { password = weak })).Status);
+        (await p.Http.Get("/products")).Ok();
+
+        // They choose their own at the next sign-in, unless the admin says they may keep it.
+        var given = Shop.NewPassword();
+        Assert.Null((string?)(await owner.Post(path, new { password = given })).Ok()["password"]);
+        (await p.Http.Get("/products")).Is(401, "auth.required"); // signed out everywhere
+        (await In(p.UserName, p.Password)).Is(401, "auth.failed");
+        var b = shop.NewBrowser();
+        (await In(p.UserName, given, b)).Ok();
+        (await b.Get("/products")).Is(403, "password.change");
+        var own = Shop.NewPassword();
+        (await b.Post("/auth/password", new { current = given, next = own })).Ok();
+        (await b.Get("/products")).Ok();
+        var kept = Shop.NewPassword();
+        (await owner.Post(path, new { password = kept, keep = true })).Ok();
+        b = shop.NewBrowser();
+        (await In(p.UserName, kept, b)).Ok();
+        (await b.Get("/products")).Ok();
+
+        // It also opens an account that wrong tries have locked. The password itself is in no answer and no record.
+        for (var i = 0; i < 5; i++) await In(p.UserName, "not the password");
+        (await In(p.UserName, kept)).Is(401, "auth.failed");
+        (await owner.Post(path, new { password = own, keep = true })).Ok();
+        (await In(p.UserName, own)).Ok();
+        Assert.Equal(0, await shop.Query<long>("SELECT count(*) FROM Audit WHERE Detail LIKE '%' + @a + '%' OR Detail LIKE '%' + @b + '%'", ("@a", kept), ("@b", own)));
+
+        // Nobody without the right to manage staff can do it, and nobody does it to themselves without the old password.
+        (await b.Post($"/admin/users/{p.Id}/password", new { password = given })).Is(401, "auth.required");
+        var stranger = await shop.Office("Manager");
+        (await stranger.Http.Post(path, new { password = given })).Is(403, "auth.denied");
+        var self = (Guid)(await owner.Get("/admin/users?q=theowner")).Ok()["rows"].AsArray().First(u => (string)u!["userName"]! == "theowner")!["id"]!;
+        (await owner.Post($"/admin/users/{self}/password", new { password = given })).Is(400, "staff.self");
+    }
+
+    [Fact]
+    public async Task Someone_new_can_start_with_the_pin_and_password_they_were_given()
+    {
+        var owner = await shop.OwnerNow();
+        var (n, pin, password) = (Guid.NewGuid().ToString("N")[..8], Shop.NewPin(), Shop.NewPassword());
+        object New(string name, string role, string? pin = null, string? password = null, bool keep = false) => new { userName = name + n, fullName = $"{name} {n}", roleId = shop.Roles[role], storeId = shop.Lahore, active = true, pin, password, keep };
+
+        // A bad PIN or password adds nobody.
+        (await owner.Post("/admin/users", New("bad", "Cashier", "111111"))).Is(400, "pin.weak");
+        (await owner.Post("/admin/users", New("bad", "Manager", password: "short"))).Is(400, "password.short");
+        Assert.Equal(0, (int)(await owner.Get("/admin/users?q=bad" + n)).Ok()["total"]!);
+
+        var till = await shop.OpenTill();
+        var cashier = (await owner.Post("/admin/users", New("till", "Cashier", pin))).Ok();
+        (await till.Http.Post("/auth/signout")).Ok();
+        (await till.Http.Post("/till/signin", new { staffCode = (string)cashier["staffCode"]!, pin })).Ok();
+
+        Assert.Null((string?)(await owner.Post("/admin/users", New("office", "Manager", password: password, keep: true))).Ok()["password"]);
+        var b = shop.NewBrowser();
+        (await b.Post("/auth/signin", new { userName = "office" + n, password })).Ok();
+        (await b.Get("/products")).Ok();
+    }
+
+    [Fact]
     public async Task Search_boxes_treat_code_as_text()
     {
         var owner = await shop.OwnerNow();

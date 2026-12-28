@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { allBox, AS_TOLD, isPicked, NOTHING, onlyThese, sendTicks, ticksSaved, turned } from '../src/lib/pick'
+import { AS_TOLD, isPicked, NOTHING, onlyThese, pageBox, sendTicks, ticksSaved, turned } from '../src/lib/pick'
 
 const a = { id: 'a', flagged: true }, b = { id: 'b', flagged: false }
 
@@ -10,15 +10,12 @@ test('what was selected just now counts before what the server told', () => {
   expect([isPicked(only, a), isPicked(only, b), only.n]).toEqual([false, true, 1])
 })
 
-test('the box above the ticks: all, some or none', () => {
+test('the box above the ticks: all, some or none of this page', () => {
   const on = { flagged: true }, off = { flagged: false }
-  expect(allBox(0, 0, [])).toBe('none')
-  expect(allBox(30, 0, [off, off])).toBe('none')
-  expect(allBox(30, 4, [on, off])).toBe('some')
-  expect(allBox(30, 10, [on, on])).toBe('some') // the first page only
-  expect(allBox(30, 30, [on, on])).toBe('all')
-  expect(allBox(2, 5, [on, off])).toBe('some') // five others were ticked before looking for these two
-  expect(allBox(2, 5, [on, on])).toBe('all')
+  expect(pageBox([])).toBe('none')
+  expect(pageBox([off, off])).toBe('none')
+  expect(pageBox([on, off])).toBe('some')
+  expect(pageBox([on, on])).toBe('all')
 })
 
 test('one more or one less keeps the count', () => {

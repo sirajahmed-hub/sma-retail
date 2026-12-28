@@ -3,6 +3,7 @@ import { ScanBarcode } from 'lucide-react'
 import { query } from '../lib/api'
 import { useLiveApi } from '../lib/live'
 import { cleanCode, scaleLabel } from '../lib/codes'
+import { scanned } from '../lib/scanner'
 import { count, qty, rs } from '../lib/format'
 import { Btn, itemName, Modal, Notice, Table, Tag } from '../lib/ui'
 import { useSession } from './session'
@@ -15,7 +16,7 @@ export const Thumb = ({ id, at, name, colour, big }: { id: string; at: string | 
 type Moved = { added: number; sold: number; takenOut: number; left: number }
 type Found = {
   by: string
-  item: { id: string; productId: string; name: string; label: string; sku: string; barcode: string | null; price: number; bin: string; reorderPoint: number; kind: string; unit: string; active: boolean; dept: string; deptColour: string; photo: string | null; epcs: number; epc: string | null } | null
+  item: { id: string; productId: string; name: string; label: string; sku: string; barcode: string | null; price: number; bin: string; reorderPoint: number; kind: string; unit: string; active: boolean; dept: string; supplier: string | null; deptColour: string; photo: string | null; epcs: number; epc: string | null } | null
   stores: ({ id: string; name: string } & Moved)[]
   piece: { epc: string; serial: string; status: string; store: string } | null
   like: { id: string; name: string; label: string; sku: string; barcode: string | null; kind: string; onHand: number }[]
@@ -23,18 +24,19 @@ type Found = {
 const pieceIs: Record<string, string> = { 'in-stock': 'in stock', sold: 'sold', missing: 'missing', 'in-transit': 'on its way to another store', retired: 'retired' }
 
 /** "Check stock": any of an item's three codes tells how many came in, how many were sold and how many are left. */
-export function CheckStock({ first, onClose }: { first?: string; onClose: () => void }) {
+export function CheckStock({ code: scan, onClose }: { /** What was scanned to open it. */ code?: string; onClose: () => void }) {
   const { store } = useSession()
   const box = useRef<HTMLInputElement>(null)
   const [text, setText] = useState('')
-  const [ask, setAsk] = useState<{ code?: string; id?: string } | null>(first ? { id: first } : null)
+  const [ask, setAsk] = useState<{ code?: string; id?: string } | null>(scan ? { code: scaleLabel(scan)?.code ?? cleanCode(scan) } : null)
   const path = ask && '/inventory/check' + query({ ...ask, storeId: store })
   const { data, error, loading, reload } = useLiveApi<Found>(path)
   const look = () => {
     const code = scaleLabel(text)?.code ?? cleanCode(text)
     if (!code) return
     if (ask?.code === code) reload(); else setAsk({ code })
-    box.current?.select() // ready for the next scan
+    if (scanned()) setText(code)
+    setTimeout(() => box.current?.select()) // ready for the next scan
   }
   const i = data?.item, all = (data?.stores ?? []).reduce<Moved>((s, x) => ({ added: s.added + x.added, sold: s.sold + x.sold, takenOut: s.takenOut + x.takenOut, left: s.left + x.left }), { added: 0, sold: 0, takenOut: 0, left: 0 })
   const tile = (name: string, n: number, look = '') => <div className={'count-tile ' + look}><span>{name}</span><b>{qty(n)}</b></div>
@@ -42,7 +44,7 @@ export function CheckStock({ first, onClose }: { first?: string; onClose: () => 
     <Modal title="CHECK STOCK" width={680} onClose={onClose} footer={<Btn look="primary" onClick={onClose}>Close</Btn>}>
       <div className="stack check-stock">
         <form className="row" onSubmit={(e) => { e.preventDefault(); look() }}>
-          <div className="search grow"><ScanBarcode size={20} aria-hidden /><input ref={box} className="input" data-first="" autoFocus autoComplete="off" spellCheck={false} aria-label="SKU, barcode or EPC" placeholder="Scan or type a SKU, a barcode or an EPC" value={text} onChange={(e) => setText(e.target.value)} /></div>
+          <div className="search grow"><ScanBarcode size={20} aria-hidden /><input ref={box} className="input" data-first="" data-scan="" autoFocus autoComplete="off" spellCheck={false} aria-label="SKU, barcode or EPC" placeholder="Scan or type a SKU, a barcode or an EPC" value={text} onChange={(e) => setText(e.target.value)} /></div>
           <Btn look="primary" type="submit" busy={loading && !!ask} disabled={!text.trim()}>Check</Btn>
         </form>
         {error && <Notice kind="bad">{error}</Notice>}
@@ -53,7 +55,7 @@ export function CheckStock({ first, onClose }: { first?: string; onClose: () => 
         {i && <div className={'stack' + (loading ? ' dim' : '')}>
           <div className="row top">
             <Thumb id={i.productId} at={i.photo} name={i.name} colour={i.deptColour} big />
-            <div className="grow"><h3>{itemName(i)} {!i.active && <Tag kind="bad">Deleted</Tag>}</h3><p className="muted">{i.dept}, {rs(i.price)}{i.bin && `, kept at ${i.bin}`}</p>
+            <div className="grow"><h3>{itemName(i)} {!i.active && <Tag kind="bad">Deleted</Tag>}</h3><p className="price-line"><b>{rs(i.price)}</b> <span className="muted">{i.dept}{i.supplier && `, from ${i.supplier}`}{i.bin && `, kept at ${i.bin}`}</span></p>
               <dl className="codes"><div><dt>SKU</dt><dd className="mono">{i.sku}</dd></div><div><dt>Barcode</dt><dd className="mono">{i.barcode ?? <span className="muted">None. The SKU is printed as the barcode.</span>}</dd></div>
                 <div><dt>EPC</dt><dd className="mono">{data.piece?.epc ?? i.epc ?? <span className="muted">None yet</span>}{!data.piece && i.epcs > 1 && <span className="muted"> and {count(i.epcs - 1)} more, one for each piece</span>}</dd></div></dl></div>
           </div>

@@ -64,7 +64,7 @@ public static class CatalogEndpoints
         {
             var store = me.StoreFilter(storeId);
             var seesCost = me.Can(Perm.Cost) || me.Can(Perm.Purchasing);
-            return await db.Variants.AsNoTracking().Matching(db, q, by).Where(v => v.Active && v.Product!.Active && v.Product.Kind != "bundle" && (rfid == null || v.Product.Kind == "standard") && (rfid != true || v.Product.TrackRfid))
+            return await (await db.Variants.AsNoTracking().Where(v => v.Active && v.Product!.Active && v.Product.Kind != "bundle" && (rfid == null || v.Product.Kind == "standard") && (rfid != true || v.Product.TrackRfid)).Typed(db, q, by))
                 .OrderBy(v => v.Product!.Name).ThenBy(v => v.Sku).Take(40)
                 .Select(v => new
                 {

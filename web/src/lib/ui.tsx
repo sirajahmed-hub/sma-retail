@@ -1,5 +1,5 @@
 'use client'
-import { cleanCode } from './codes'
+import { cleanCode, otherWriting } from './codes'
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { CircleAlert, CircleCheck, Info, Search, TriangleAlert, X } from 'lucide-react'
@@ -64,8 +64,8 @@ export const QtyBox = (p: Num) => <NumberBox parse={parseQty} show={plainQty} {.
 export const PercentBox = (p: Num) => <NumberBox parse={parsePercent} show={plainPercent} {...p} />
 export const IntBox = (p: Num) => <NumberBox parse={parseInt0} show={plainInt} {...p} inputMode="numeric" />
 
-export function SearchBox({ value, onChange, placeholder, autoFocus }: { value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean }) {
-  return <div className="search"><Search size={18} aria-hidden /><input className="input" type="search" aria-label={placeholder} placeholder={placeholder} value={value} autoFocus={autoFocus} data-first={autoFocus ? "" : undefined} onChange={(e) => onChange(e.target.value)} />{!value && !autoFocus && <kbd aria-hidden>F2</kbd>}</div>
+export function SearchBox({ value, onChange, placeholder, autoFocus, scan }: { value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean; /** A scan here shows the item, and the list stays as it was. */ scan?: boolean }) {
+  return <div className="search"><Search size={18} aria-hidden /><input className="input" type="search" data-scan={scan ? 'item' : undefined} aria-label={placeholder} placeholder={placeholder} value={value} autoFocus={autoFocus} data-first={autoFocus ? "" : undefined} onChange={(e) => onChange(e.target.value)} />{!value && !autoFocus && <kbd aria-hidden>F2</kbd>}</div>
 }
 
 export type By = '' | 'sku' | 'barcode' | 'dept' | 'name' | 'supplier' | 'epc'
@@ -82,28 +82,34 @@ export const itemName = (i: { name: string; label: string }) => (i.label ? `${i.
 /** Search for a product and pick it with the mouse, the keyboard or a barcode scanner. */
 export function ItemPicker({ onPick, storeId, rfid, placeholder = 'Find a product, or scan its barcode', autoFocus }: { onPick: (i: Item) => void; storeId?: string; rfid?: boolean; placeholder?: string; autoFocus?: boolean }) {
   const [q, setQ] = useState('')
-  const [at, setAt] = useState(0)
+  const [at, setAt] = useState(-1)
   const code = cleanCode(q)
   const { data, loading } = useApi<Item[]>(code ? '/variants' + query({ q: code, storeId, rfid }) : null)
   const list = code ? (data ?? []) : []
   const id = useId()
-  const pick = (i: Item) => { onPick(i); setQ(''); setAt(0) }
+  const pick = (i: Item) => { onPick(i); setQ(''); setAt(-1) }
+  // The only item that fits needs no choosing. With more of them, Enter goes to the first and the next Enter takes it.
+  const mark = at < 0 && list.length === 1 && !loading ? 0 : at
+  const exact = list.find((i) => i.barcode?.toUpperCase() === code || i.barcode === otherWriting(code) || i.sku === code)
+  // A scanner presses Enter before the list is here. The item is picked as soon as it comes.
+  const [waits, setWaits] = useState(false)
+  useEffect(() => { if (waits && !loading) { setWaits(false); if (exact) pick(exact) } }, [waits, loading]) // eslint-disable-line
   return (
     <div style={{ position: 'relative' }}>
       <div className="search"><Search size={18} aria-hidden />
-        <input className="input" role="combobox" aria-expanded={list.length > 0} aria-controls={id} aria-label={placeholder} placeholder={placeholder} value={q} autoFocus={autoFocus} data-first={autoFocus ? "" : undefined} autoComplete="off"
-          onChange={(e) => { setQ(e.target.value); setAt(0) }}
+        <input className="input" data-scan="pick" role="combobox" aria-expanded={list.length > 0} aria-controls={id} aria-label={placeholder} placeholder={placeholder} value={q} autoFocus={autoFocus} data-first={autoFocus ? "" : undefined} autoComplete="off"
+          onChange={(e) => { setQ(e.target.value); setAt(-1) }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setAt((a) => Math.min(a + 1, list.length - 1)) }
             if (e.key === 'ArrowUp') { e.preventDefault(); setAt((a) => Math.max(a - 1, 0)) }
-            if (e.key === 'Enter') { e.preventDefault(); const exact = list.find((i) => i.barcode?.toUpperCase() === code || i.sku === code); if (!loading && (exact ?? list[at])) pick(exact ?? list[at]) }
+            if (e.key === 'Enter') { e.preventDefault(); if (loading) setWaits(!!code); else if (exact ?? list[mark]) pick(exact ?? list[mark]); else if (list.length) setAt(0) }
             if (e.key === 'Escape' && q) { e.stopPropagation(); e.preventDefault(); setQ('') }
           }} />
       </div>
       {q.trim() && (
         <div id={id} role="listbox" className="card picks">
           {list.map((i, n) => (
-            <button key={i.id} role="option" aria-selected={n === at} type="button" className="btn quiet block" style={{ justifyContent: 'space-between', background: n === at ? 'var(--well)' : undefined, color: 'var(--ink)' }} onMouseEnter={() => setAt(n)} onClick={() => pick(i)}>
+            <button key={i.id} role="option" aria-selected={n === mark} type="button" className="btn quiet block" style={{ justifyContent: 'space-between', background: n === mark ? 'var(--well)' : undefined, color: 'var(--ink)' }} onMouseEnter={() => setAt(n)} onClick={() => pick(i)}>
               <span className="clip">{itemName(i)} <span className="muted small">{i.sku}</span></span><span className="muted small num">{showQty(i.onHand)} in stock</span>
             </button>
           ))}

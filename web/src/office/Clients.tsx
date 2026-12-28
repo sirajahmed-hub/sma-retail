@@ -3,7 +3,7 @@ import { Plus, Printer, RotateCcw, Trash2 } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { ClientEntry, clientChanges, clientNamed, ClientPhones, ClientTerms, ClientWho, Group, LEVELS, PhotoBox, type Client } from '../lib/client'
 import { count, dateTime, day, money, percent, plural, qty, rs } from '../lib/format'
-import { Grid, useRows, type GridCol } from '../lib/grid'
+import { Grid, unmarked, useRows, type GridCol } from '../lib/grid'
 import { useSearchParams } from '../lib/nav'
 import { ticksSaved } from '../lib/pick'
 import { Btn, Field, FormModal, IntBox, MoneyBox, Notice, PercentBox, Seg, Table, Tag, usePrint, useToast, useTry } from '../lib/ui'
@@ -71,7 +71,8 @@ function Parties({ supplier }: { supplier?: boolean }) {
   const run = useTry()
   const { print, paper } = usePrint()
   const go = (i: number) => { if (rec.dirty) say('Save or undo the changes first.', true); else s.setAt(i) }
-  const here = s.current, what = supplier ? 'supplier' : 'client'
+  const here = s.current, what = supplier ? 'supplier' : 'client', gone = here ? !here.active : s.show === 'off'
+  const chooseFirst = () => say(`Click a ${what} first.`, true)
   const common = commonTools(s, { locked: rec.dirty, onFind: () => { setTab('browse'); setTimeout(() => document.querySelector<HTMLInputElement>('.look-for input')?.focus()) }, onHelp: () => setOpen('help') })
   const save = async () => { if (await rec.save((now, before, id) => api(`${path}/${id}`, { method: 'PUT', body: clientChanges(now, before) }))) { say('Saved'); s.reload(); newTypes() } }
   /** The flagged ones, or everything found when none is flagged. */
@@ -89,11 +90,11 @@ function Parties({ supplier }: { supplier?: boolean }) {
     <RecordWindow title={supplier ? 'SUPPLIERS' : 'CLIENTS'} sub={tab !== 'browse' && rec.data?.name} tabs={tabs} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go }} tools={[
       CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
       { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [
-        [`This ${what}`, () => here && void run(async () => { const f = await api<Full>(`${path}/${here.id}`); print(<PartySheet p={f} business={business} supplier={supplier} />) })], [`The ${what} list`, () => void run(list)], ['Address labels', () => setOpen('labels')], ['An envelope', () => here && print(<div className="envelope"><small>{business}</small><address>{postal(here).map((l, i) => <div key={i}>{l}</div>)}</address></div>)],
+        [`This ${what}`, () => !here ? chooseFirst() : void run(async () => { const f = await api<Full>(`${path}/${here.id}`); print(<PartySheet p={f} business={business} supplier={supplier} />) })], [`The ${what} list`, () => void run(list)], ['Address labels', () => setOpen('labels')], ['An envelope', () => !here ? chooseFirst() : print(<div className="envelope"><small>{business}</small><address>{postal(here).map((l, i) => <div key={i}>{l}</div>)}</address></div>)],
         ...(supplier ? [] : [['Account statements', () => setOpen('statement')] as [string, () => void]]), ['Save the list as a file (CSV)', () => void run(csv)]] },
       common.flags, common.find, common.sort, common.split,
       may && { text: 'New', icon: <Plus size={19} />, act: () => setOpen('new') },
-      may && { text: here && !here.active ? 'Put back' : 'Del', icon: here && !here.active ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: !here || rec.dirty, act: () => void ticksSaved().then(() => setOpen('del')), title: here && !here.active ? `Put back the selected ${what}s` : `Delete the selected ${what}s` },
+      may && { text: gone ? 'Put back' : 'Del', icon: gone ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: (!here && !s.picked) || rec.dirty, act: () => void ticksSaved().then(() => setOpen('del')), title: gone ? `Put back the selected ${what}s` : `Delete the selected ${what}s` },
       common.top, common.bott, common.help]}>
       {tab === 'browse' ? <Browse s={{ ...s, setAt: go }} off={(r) => !r.active} onOpen={() => here && setTab('detail')} empty={s.find.q ? `Nobody matches “${s.find.q}”.` : s.show ? 'Nobody to show here.' : supplier ? 'No suppliers yet. Press New to add the first one.' : 'No clients yet. Press New to add the first one. The till can add them too.'}
         foot={(s.rows.info as { owed?: number } | undefined)?.owed ? <span>They owe <b className="num">{rs((s.rows.info as unknown as { owed: number }).owed)}</b></span> : null} />
@@ -116,8 +117,8 @@ function Parties({ supplier }: { supplier?: boolean }) {
         </div>}
 
       {open === 'new' && <ClientEntry office supplier={supplier} terms types={types} taxNames={taxNames} onClose={() => setOpen(null)} onSave={async (b) => { await api(path, { body: b }); const name = String(b.company || [b.firstName, b.lastName].filter(Boolean).join(' ')); say(`${name} added`); setOpen(null); setTab('browse'); s.setShow(''); s.look({ q: name, by: '' }); s.reload(); newTypes() }} />}
-      {open === 'del' && here && <DeleteRows here={here} path={tab === 'browse' ? sheet.path : null} to={`/${what}s/active`} what={[what, what + 's']} name={(r) => r.name} cells={(r) => [r.phone || r.mobile, supplier ? (r.owed ? `You owe ${money(r.owed)}` : '') : r.balance ? `Owes ${money(r.balance)}` : '']}
-        about={(gone) => (gone ? 'They can be used again, with everything as it was.' : 'They leave the lists and the tills. Everything already sold or paid stays on record, and you can put them back: press Select, then “Show only deleted”.')} onClose={() => setOpen(null)} onDone={() => { s.reload(); rec.reload() }} />}
+      {open === 'del' && <DeleteRows here={here} gone={gone} path={tab === 'browse' ? sheet.path : null} to={`/${what}s/active`} what={[what, what + 's']} name={(r) => r.name} cells={(r) => [r.phone || r.mobile, supplier ? (r.owed ? `You owe ${money(r.owed)}` : '') : r.balance ? `Owes ${money(r.balance)}` : '']}
+        about={(gone) => (gone ? 'They can be used again, with everything as it was.' : 'They leave the lists and the tills. Everything already sold or paid stays on record, and you can put them back: press Select, then “Show only deleted”.')} onClose={() => setOpen(null)} onDone={() => { setTab('browse'); s.unmark(); s.reload(); rec.reload() }} />}
       {open === 'labels' && <MailLabels get={chosen} what={what} onPrint={print} onClose={() => setOpen(null)} />}
       {open === 'statement' && <StatementDialog customer={tab === 'browse' ? undefined : here && { id: here.id, name: here.name }} onPrint={print} onClose={() => setOpen(null)} />}
       {open === 'help' && <HelpBox title={supplier ? 'Suppliers' : 'Clients'} onClose={() => setOpen(null)}>
@@ -201,7 +202,7 @@ function SupplierHistory({ id, name, c, put, may, onChanged }: { id: string; nam
 type Sold = { id: string; sku: string; name: string; label: string; supplierCode: string; onHand: number; onOrder: number; cost: number | null; price: number; dept: string }
 function SupplierItems({ name }: { name: string }) {
   const { store } = useSession()
-  const [at, setAt] = useState(0)
+  const [at, setAt] = useState(unmarked())
   const rows = useRows<Sold>('/inventory' + query({ q: name, by: 'supplier', sort: 'code', storeId: store }))
   if (rows.error) return <Notice kind="bad">{rows.error}</Notice>
   return <Grid paged={['item', 'items']} label="Items they supply" at={at} onAt={setAt} count={rows.total} row={rows.row} need={rows.need} empty={rows.loading ? 'Looking…' : 'No items name this supplier yet. Choose the supplier in an item’s Detail tab.'} cols={[

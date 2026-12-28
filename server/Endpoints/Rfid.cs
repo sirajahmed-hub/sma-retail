@@ -76,7 +76,7 @@ public static class RfidEndpoints
         // With "made", only the pieces whose EPC was given by the system and is not on a tag yet.
         rfid.MapGet("/tags", async (Guid? storeId, string? q, string? by, string? status, int? flag, Guid? variantId, Guid? entryId, bool? made, int? page, int? size, Db db, Current me) =>
         {
-            var query = Pieces(db, me.StoreFilter(storeId), q, by, status, flag, variantId, entryId);
+            var query = await Pieces(db, me.StoreFilter(storeId), q, by, status, flag, variantId, entryId);
             if (made is { } waiting) query = query.Where(p => p.Made == waiting);
             return new { Total = await query.CountAsync(), Rows = await query.Page(page, size, 200).ToListAsync() };
         }).Needs(Perm.Rfid, Perm.Stock);
@@ -84,7 +84,7 @@ public static class RfidEndpoints
         // The same list as a file, for a label printer or the app that writes the tags.
         rfid.MapGet("/tags.csv", async (Guid? storeId, string? q, string? by, string? status, int? flag, Guid? variantId, Guid? entryId, Db db, Current me) =>
         {
-            var rows = await Pieces(db, me.StoreFilter(storeId), q, by, status, flag, variantId, entryId).Take(50_000).ToListAsync();
+            var rows = await (await Pieces(db, me.StoreFilter(storeId), q, by, status, flag, variantId, entryId)).Take(50_000).ToListAsync();
             var stores = await db.Stores.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Name);
             var text = new StringBuilder().AppendLine("EPC,Serial number,SKU,Description,Department,Store,Status,Entered,Flag,Expires");
             foreach (var r in rows)
@@ -342,7 +342,7 @@ public static class RfidEndpoints
         }).Needs(Perm.Rfid, Perm.Stock);
     }
 
-    private static IQueryable<PieceRow> Pieces(Db db, Guid? store, string? q, string? by, string? status, int? flag, Guid? variantId, Guid? entryId)
+    private static async Task<IQueryable<PieceRow>> Pieces(Db db, Guid? store, string? q, string? by, string? status, int? flag, Guid? variantId, Guid? entryId)
     {
         var found = from t in db.RfidTags.AsNoTracking()
                     join v in db.Variants on t.VariantId equals v.Id
@@ -355,14 +355,21 @@ public static class RfidEndpoints
         }
         else if (by is "code" or "sku" or "barcode" or "dept" or "name" or "supplier" && !string.IsNullOrWhiteSpace(q))
         {
-            var items = db.Variants.Matching(db, q, by).Select(v => v.Id);
+            var pieces = found;
+            var items = (await db.Variants.Where(v => pieces.Any(x => x.t.VariantId == v.Id)).Typed(db, q, by)).Select(v => v.Id);
             found = found.Where(x => items.Contains(x.v.Id));
         }
-        else foreach (var w in Common.Words(q))
+        else if (Common.Words(q) is { Length: > 0 } words)
         {
-            var like = Common.Like(w);
-            found = found.Where(x => EF.Functions.Like(x.t.Epc, like) || EF.Functions.Like(x.t.Serial, like) || EF.Functions.Like(x.v.Sku, like) || EF.Functions.Like(x.v.Label, like) || EF.Functions.Like(x.v.Product!.Name, like)
-                || db.Categories.Any(c => c.Id == x.v.Product!.CategoryId && EF.Functions.Like(c.Name, like)));
+            foreach (var w in words)
+            {
+                var like = Common.Like(w);
+                found = found.Where(x => EF.Functions.Like(x.t.Epc, like) || EF.Functions.Like(x.t.Serial, like) || EF.Functions.Like(x.v.Sku, like) || EF.Functions.Like(x.v.Label, like) || EF.Functions.Like(x.v.Product!.Name, like)
+                    || db.Categories.Any(c => c.Id == x.v.Product!.CategoryId && EF.Functions.Like(c.Name, like)));
+            }
+            var (start, second) = (Common.Start(q!), found);
+            foreach (var word in words.Select(Common.Word)) second = second.Where(x => EF.Functions.Like(" " + x.v.Product!.Name, word) || EF.Functions.Like(" " + x.v.Label, word) || db.Categories.Any(c => c.Id == x.v.Product!.CategoryId && EF.Functions.Like(" " + c.Name, word)));
+            found = await found.Best(found.Where(x => EF.Functions.Like(x.v.Product!.Name, start) || EF.Functions.Like(x.v.Sku, start) || EF.Functions.Like(x.t.Epc, start) || EF.Functions.Like(x.t.Serial, start)), second);
         }
         // What is searched in also puts the list in order. Without it, what was read last comes first.
         var sorted = (by switch

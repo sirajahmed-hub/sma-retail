@@ -39,7 +39,7 @@ public static class StockEndpoints
             var (piece, serial) = string.IsNullOrWhiteSpace(q) ? (null, null) : by == "epc" || (string.IsNullOrEmpty(by) && Common.EpcPart(q).Length >= 8) ? Common.PieceLike(q) : (null, null);
             var onlyPieces = by == "epc" && piece is not null;
             var firstEpc = by == "epc";
-            var items = db.Variants.AsNoTracking().Matching(db, q, by);
+            var items = await db.Variants.AsNoTracking().Where(v => v.Active && v.Product!.Active && v.Product.Kind == "standard" && (categoryId == null || v.Product.CategoryId == categoryId)).Typed(db, q, by);
             var query = from v in items
                         from s in db.Stores
                         where v.Active && v.Product!.Active && v.Product.Kind == "standard" && s.Active && (store == null || s.Id == store) && (categoryId == null || v.Product.CategoryId == categoryId)

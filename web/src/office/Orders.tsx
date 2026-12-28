@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowDownToLine, ArrowUpToLine, CircleHelp, Nfc, PackageCheck, Plus, Printer, Send, Trash2 } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
 import { addDays, count, dateTime, day, money, plural, qty, rs } from '../lib/format'
-import { Grid, type GridCol } from '../lib/grid'
+import { Grid, unmarked, type GridCol } from '../lib/grid'
 import { useSearchParams } from '../lib/nav'
 import { piecesBody, piecesIn, piecesMissing, tagsMissing, type PieceRow, type Source } from '../lib/pieces'
 import { Btn, Check, Confirm, Empty, Field, FormModal, ItemPicker, itemName, MoneyBox, Notice, QtyBox, Seg, Table, Tag, usePrint, useToast, useTry, type Item } from '../lib/ui'
@@ -44,12 +44,12 @@ export default function Orders() {
   const [params] = useSearchParams()
   const [tab, setTab] = useState<Tab>(params.get('tab') === 'waiting' ? 'waiting' : 'browse')
   const [show, setShow] = useState<'open' | ''>('open')
-  const [at, setAt] = useState(0)
+  const [at, setAt] = useState(unmarked())
   const [open, setOpen] = useState<Open>(params.get('suggest') ? 'new' : null)
   const [edit, setEdit] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const list = useApi<Order[]>('/orders' + query({ storeId: store, status: show }))
-  const rows = list.data ?? [], mark = Math.min(at, Math.max(0, rows.length - 1)), here = rows[mark] as Order | undefined
+  const rows = list.data ?? [], mark = at < 0 ? at : Math.min(at, Math.max(0, rows.length - 1)), here = rows[mark] as Order | undefined
   const { data, error, reload } = useApi<Full>(here && tab === 'sheet' && (!edit || edit.id) ? '/orders/' + here.id : null)
   const full = data && data.id === here?.id && edit?.id !== null ? data : undefined
   const sheet = edit ?? (full && toDraft(full)), may = !!sheet && (edit?.id === null || full?.status === 'draft')
@@ -93,7 +93,7 @@ export default function Orders() {
       { text: 'Top', icon: <ArrowUpToLine size={19} />, off: tab === 'waiting' || !!edit || !rows.length, act: () => setAt(0) }, { text: 'Bott', icon: <ArrowDownToLine size={19} />, off: tab === 'waiting' || !!edit || !rows.length, act: () => setAt(rows.length - 1) },
       { text: 'Help', icon: <CircleHelp size={19} />, act: () => setOpen('help') }]}>
       {tab === 'browse' && <div className="browse">{list.error && <Notice kind="bad">{list.error}</Notice>}
-        <div className="look-for no-print"><span className="label">Show</span><Seg label="Show" value={show} onChange={(s) => { setShow(s); setAt(0) }} options={[['open', 'Open orders'], ['', 'All orders']]} /></div>
+        <div className="look-for no-print"><span className="label">Show</span><Seg label="Show" value={show} onChange={(s) => { setShow(s); setAt(unmarked()) }} options={[['open', 'Open orders'], ['', 'All orders']]} /></div>
         <div className="panes fit"><Grid paged={['order', 'orders']} label="Orders" cols={cols} count={rows.length} row={(i) => rows[i]} at={mark} onAt={go} onOpen={() => setTab('sheet')} off={(o) => o.status === 'cancelled'} empty={list.loading ? 'Looking…' : show ? 'No open orders. Press New to make one.' : 'No orders yet.'} /></div>
         {rows.length === 100 && <div className="browse-foot"><span className="grow" /><span>The latest 100 orders</span></div>}</div>}
       {tab === 'sheet' && <div className="record">{error && <Notice kind="bad">{error}</Notice>}{!sheet ? !error && <div className="loading" /> : <OrderSheet d={sheet} full={full} may={may} put={(p) => setEdit({ ...sheet, ...p })} />}

@@ -307,6 +307,10 @@ dialog.modal::backdrop { background: rgb(0 0 0 / .38); animation: fade .15s; }
 .side .count { margin-left: auto; min-width: 22px; text-align: center; padding: 1px 6px; border-radius: 99px; background: var(--accent); color: #fff; font-size: .78rem; font-weight: 700; }
 .side .btn { margin: 12px 4px 6px; }
 .side .who { margin-top: auto; }
+.secret { position: relative; display: block; }
+.secret input { width: 100%; padding-right: 46px; }
+.secret button { position: absolute; inset: 3px 3px 3px auto; width: 38px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--ink-2); cursor: pointer; }
+.secret button:hover { background: var(--surface-2); color: var(--ink); }
 .main { overflow-y: auto; min-width: 0; }
 .page { max-width: 1240px; margin: 0 auto; padding: 24px 28px 60px; display: flex; flex-direction: column; gap: 18px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
@@ -686,10 +690,25 @@ fieldset:disabled :is(input, select, textarea):not([type='checkbox'], [type='rad
 .need > .how { grid-column: -2; margin-top: -6px; }
 
 .find-item { display: grid; gap: 11px; }
-.find-item .grid { height: min(50dvh, 442px); }
+.find-item .grid { height: min(42dvh, 374px); }
+.item-facts { display: flex; align-items: center; gap: 14px; min-height: 92px; padding: 9px 14px 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.item-facts.none { justify-content: center; color: var(--ink-2); }
+.item-facts.on { border-color: var(--accent); background: var(--accent-wash); }
+.item-facts h3 { margin: 0 0 5px; font-size: 1.06rem; }
+.item-facts .thumb.big { width: 72px; height: 72px; }
+.item-facts .thumb.letter.big { font-size: 2rem; }
+.item-facts dl { display: flex; flex-wrap: wrap; gap: 3px 22px; margin: 0; font-size: .9rem; }
+.item-facts dl > div { display: flex; gap: 7px; }
+.item-facts dt { color: var(--ink-2); }
+.item-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.big-facts { display: grid; justify-items: end; gap: 2px; white-space: nowrap; }
+.big-facts b { font-size: 1.4rem; }
+.price-line { margin: 2px 0 0; }
+.price-line b { font-size: 1.2rem; }
 .list-and-facts { display: grid; grid-template-columns: minmax(0, 1fr) 450px; gap: 12px; }
 .list-and-facts > .grid, .client-facts { height: min(48dvh, 466px); }
 .client-facts { overflow-y: auto; padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.client-facts.none { display: grid; place-items: center; color: var(--ink-2); }
 .client-facts h3 { margin-bottom: 7px; font-size: 1.06rem; }
 .client-facts p { margin-bottom: 7px; }
 .client-facts dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 14px; margin: 0; }
@@ -708,6 +727,7 @@ fieldset:disabled :is(input, select, textarea):not([type='checkbox'], [type='rad
 .fkey.ok { color: #fff; border-color: transparent; background: var(--accent); }
 .fkey.ok:hover:not(:disabled) { background: var(--accent-on); border-color: transparent; }
 .fkey.ok kbd { color: inherit; }
+.fkey.ok:disabled { color: var(--ink-3); border-color: var(--line); background: var(--surface-2); }
 
 /* ---------- printing ---------- */
 

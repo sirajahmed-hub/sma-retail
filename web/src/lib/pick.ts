@@ -9,8 +9,8 @@ export const AS_TOLD: Sel = { over: {}, clear: false, n: null }
 export const NOTHING: Sel = { over: {}, clear: true, n: 0 }
 export const isPicked = (s: Sel, r: { id: string; flagged: boolean }) => s.over[r.id] ?? (s.clear ? false : r.flagged)
 export const onlyThese = (ids: string[]): Sel => ({ over: Object.fromEntries(ids.map((id) => [id, true])), clear: true, n: ids.length })
-/** The box above the ticks. With several pages, how many are selected tells of the rows that are not here yet. */
-export const allBox = (total: number, picked: number, here: { flagged: boolean }[]): 'all' | 'some' | 'none' => (total > 0 && picked >= total && here.length > 0 && here.every((r) => r.flagged) ? 'all' : picked > 0 ? 'some' : 'none')
+/** The box above the ticks. It is only about the rows of the page that is open. */
+export const pageBox = (here: { flagged: boolean }[]): 'all' | 'some' | 'none' => (here.some((r) => r.flagged) ? (here.every((r) => r.flagged) ? 'all' : 'some') : 'none')
 export const turned = (s: Sel, id: string, on: boolean, told: number): Sel => ({ ...s, over: { ...s.over, [id]: on }, n: Math.max(0, (s.n ?? told) + (on ? 1 : -1)) })
 
 type Job = { kind: string; dropped: boolean }

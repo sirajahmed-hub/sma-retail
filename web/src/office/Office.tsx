@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { Link, NavLink, usePathname } from '../lib/nav'
-import { Boxes, ChartColumn, Factory, FileText, HandCoins, House, Keyboard, Menu, Moon, Package, Receipt, RefreshCw, Settings, Store, Sun, Truck, UserRound, Users } from 'lucide-react'
+import { Link, NavLink, useNavigate, usePathname } from '../lib/nav'
+import { Boxes, ChartColumn, Factory, FileText, HandCoins, House, Keyboard, KeyRound, Menu, Moon, Package, Receipt, RefreshCw, Settings, Store, Sun, Truck, UserRound, Users } from 'lucide-react'
 import { api, messageOf, Offline } from '../lib/api'
 import { Door as Frame } from '../lib/door'
 import { turn } from '../lib/keys'
+import { useScanner } from '../lib/scanner'
 import { useNewVersion } from '../lib/offline'
 import { setTheme, theme } from '../lib/theme'
 import { Btn, Check, Field, Modal, Notice, PercentBox, useToast } from '../lib/ui'
 import { SessionProvider, useSession, ZoneField, type AppState } from './session'
+import { CheckStock } from './CheckStock'
 import { Notices } from './Notices'
 import { ChangePassword } from '../lib/account'
 import { TwoFactorSetup } from './Account'
@@ -147,7 +149,12 @@ function Shell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const [look, setLook] = useState(theme)
   const [keys, setKeys] = useState(false)
+  const go = useNavigate()
   useKeys(useCallback(() => setKeys(true), []))
+  // Scan an item on any page of the office, and what there is to know about it comes up.
+  const [item, setItem] = useState('')
+  const mayLook = can('products', 'stock', 'purchasing', 'rfid', 'reports')
+  useScanner(useCallback((code: string) => { if (mayLook) setItem(code) }, [mayLook]))
   const pathname = usePathname()
   useEffect(() => setOpen(false), [pathname])
   const newVersion = useNewVersion()
@@ -174,6 +181,7 @@ function Shell({ children }: { children: ReactNode }) {
         {newVersion && <button type="button" className="bar-btn fresh" title="Reloads this page. Save what you are typing first." onClick={() => location.reload()}><RefreshCw size={17} />New version: update</button>}
         <div className="who stack tight">
           <NavLink to="/account" title="My account: your details, password and PIN"><UserRound size={19} /><span style={{ lineHeight: 1.2 }}>{me.fullName}<br /><span className="small" style={{ color: 'var(--frame-ink-2)' }}>{me.role}</span></span></NavLink>
+          <button type="button" className="bar-btn" style={{ margin: '0 4px' }} onClick={() => { setOpen(false); go('/account') }}><KeyRound size={17} />Change password</button>
           <div className="row" style={{ padding: '0 4px 4px' }}>
             <button type="button" className="bar-btn grow" onClick={signOut}>Log out</button>
             <button type="button" className="bar-btn hide-m" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setKeys(true)}><Keyboard size={17} /></button>
@@ -192,6 +200,7 @@ function Shell({ children }: { children: ReactNode }) {
             <span className="grow" /><Notices />
           </div>
           {children}
+          {item && <CheckStock code={item} onClose={() => setItem('')} />}
           {keys && <KeysHelp pages={mine.map((l) => l[1])} onClose={() => setKeys(false)} />}
         </main>
       </div>

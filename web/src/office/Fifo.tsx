@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Download, Layers, Printer } from 'lucide-react'
 import { query } from '../lib/api'
 import { useLiveApi } from '../lib/live'
-import { count, dateTime, day, matches, plural, qty } from '../lib/format'
+import { best } from '../lib/look'
+import { count, dateTime, day, plural, qty } from '../lib/format'
 import { useSearchParams } from '../lib/nav'
 import { Btn, Empty, itemName, Modal, Notice, SearchBox, Seg, Table, Tag } from '../lib/ui'
 import { useRange, useSession } from './session'
@@ -22,7 +23,7 @@ export function Fifo() {
   const [open, setOpen] = useState<Lot | null>(null)
   const asked = { ...range, storeId: store }
   const { data, loading, error } = useLiveApi<Lot[]>('/stock/fifo' + query(asked))
-  const rows = data?.filter((l) => matches(q, l.name, l.label, l.sku) && (show === '' || (show === 'do' ? ['expired', 'front', 'soon'].includes(l.do) : l.do === show)))
+  const rows = data && best(data, q, (l) => [l.name, l.sku], [(l) => [l.name, l.label]], (l) => [l.name, l.label, l.sku]).filter((l) => (show === '' || (show === 'do' ? ['expired', 'front', 'soon'].includes(l.do) : l.do === show)))
   const n = (what: string) => data?.filter((l) => l.do === what).length ?? 0
   return (
     <>

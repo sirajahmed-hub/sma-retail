@@ -5,7 +5,8 @@ import { api, query, useApi } from '../lib/api'
 import { useLiveApi } from '../lib/live'
 import { cleanEpc } from '../lib/epc'
 import { beep } from '../lib/sound'
-import { ago, count, dateTime, day, matches, money, plural, qty, rsShort } from '../lib/format'
+import { best } from '../lib/look'
+import { ago, count, dateTime, day, money, plural, qty, rsShort } from '../lib/format'
 import { Btn, Check, Confirm, Empty, Field, FindBox, FormModal, ItemPicker, itemName, Modal, Notice, PAGE, Pager, QtyBox, SearchBox, Seg, Table, Tag, colsBy, useToast, useTry, type By, type Item } from '../lib/ui'
 import { HANDHELD } from '../lib/handheld'
 import { HandheldButton } from './Handheld'
@@ -342,7 +343,7 @@ function CountPage({ id }: { id: string }) {
   const tags = async (epcs: string[]) => { await run(async () => {
     const r = await api<{ added: number; unknown: number; sold: number; elsewhere: number }>(`/stock/counts/${id}/tags`, { body: { epcs } })
     setTagNote([`${r.added} new`, r.unknown && `${r.unknown} unknown`, r.sold && `${r.sold} marked as sold`, r.elsewhere && `${r.elsewhere} from somewhere else`].filter(Boolean).join(', ')); reload() }) }
-  const rows = c.lines.filter((l) => matches(q, l.name, l.label, l.sku, l.barcode) && (only === 'all' || (only === 'todo' ? l.counted === null : l.counted !== null && l.counted !== l.expected)))
+  const rows = best(c.lines, q, (l) => [l.name, l.sku, l.barcode], [(l) => [l.name, l.label]], (l) => [l.name, l.label, l.sku, l.barcode]).filter((l) => (only === 'all' || (only === 'todo' ? l.counted === null : l.counted !== null && l.counted !== l.expected)))
   const done = c.lines.filter((l) => l.counted !== null).length, different = c.lines.filter((l) => l.counted !== null && l.counted !== l.expected).length
   return (
     <>

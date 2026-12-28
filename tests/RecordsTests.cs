@@ -182,6 +182,33 @@ public class RecordsTests(Shop shop)
     }
 
     [Fact]
+    public async Task What_begins_with_the_typed_letters_comes_alone()
+    {
+        var owner = await shop.OwnerNow();
+        // Letters that no other item has, so the lists hold only these.
+        var a = "Qx" + Guid.NewGuid().ToString("N")[..5];
+        var barcode = "0" + Random.Shared.NextInt64(10_000_000_000, 99_999_999_999);
+        async Task Item(string name, string label = "", string? code = null) => (await owner.Post("/products", new { name, categoryId = shop.Category, taxRateId = shop.Gst, kind = "standard", unit = "pc", soldByWeight = false, trackExpiry = false, trackRfid = true, active = true,
+            variants = new[] { new { label, sku = "", barcode = code, price = 11800, cost = 5000, reorderPoint = 0, reorderQty = 0, active = true } } })).Ok();
+        await Item(a + " chicken"); await Item(a + " paratha"); await Item("Dawn " + a + " samosa"); await Item("Zz" + a + "zz sauce", "Big", barcode);
+        async Task<string[]> On(string path, string q) => [.. ((await owner.Get(path + Uri.EscapeDataString(q))).Ok().Body is var r && r is System.Text.Json.Nodes.JsonArray list ? list : r!["rows"]!.AsArray()).Select(x => (string)x!["name"]!).Order()];
+        foreach (var path in new[] { "/inventory?q=", "/inventory?by=name&q=", "/variants?q=", $"/stock?storeId={shop.Lahore}&q=" })
+        {
+            Assert.Equal([a + " chicken", a + " paratha"], await On(path, a.ToLowerInvariant()));
+            Assert.Equal([a + " chicken"], await On(path, a + " chi"));
+            Assert.Equal(["Dawn " + a + " samosa"], await On(path, a + " sam")); // no name begins with it, so the words count
+            Assert.Equal(["Zz" + a + "zz sauce"], await On(path, a + "zz")); // and at last a piece from the middle
+            Assert.Empty(await On(path, a + "nothing"));
+        }
+        // Selecting everything found selects what the list shows, and no more.
+        Assert.Equal(2, (int)(await owner.Post("/flags", new { kind = "items", on = true, q = a })).Ok()["changed"]!);
+        Assert.Equal([a + " chicken", a + " paratha"], await On("/inventory?ticked=true&q=", a));
+        (await owner.Post("/flags", new { kind = "items", on = false, q = a })).Ok();
+        // A scanner may leave out the 0 in front of a barcode, or add one.
+        foreach (var code in new[] { barcode, "0" + barcode }) Assert.Equal("Zz" + a + "zz sauce", (string?)(await owner.Get("/inventory/check?code=" + code)).Ok()["item"]!["name"]);
+    }
+
+    [Fact]
     public async Task Search_finds_an_item_by_its_name_as_shown()
     {
         var owner = await shop.OwnerNow();

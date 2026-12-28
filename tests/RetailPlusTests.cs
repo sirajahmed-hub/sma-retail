@@ -317,6 +317,54 @@ public class RetailPlusTests(Shop shop) : IClassFixture<Shop>
         Assert.Equal(9000, (long)next["stock"]!["levels"]![0]!["q"]!);
     }
 
+    [Fact]
+    public async Task Every_search_gives_what_begins_with_the_letters_alone()
+    {
+        var owner = await shop.OwnerNow();
+        var till = await shop.OpenTill();
+        var a = "Qy" + Guid.NewGuid().ToString("N")[..5]; // nobody else has these letters
+        async Task<string[]> On(string path, string q, string name) => [.. ((await owner.Get(path + Uri.EscapeDataString(q))).Ok().Body is var r && r is JsonArray list ? list : r!["rows"]!.AsArray()).Select(x => (string)x![name]!).Order()];
+
+        // A first name, a last name and a company count alike. "Shah" + the letters does not begin with them.
+        var (one, two, three) = (await Client(new { firstName = a + "ab", lastName = "Khan" }), await Client(new { firstName = "Rashid", lastName = a + "ali" }), await Client(new { firstName = "Shah" + a, lastName = "Butt" }));
+        Assert.Equal(["Rashid " + a + "ali", a + "ab Khan"], (await On("/clients?q=", a.ToLowerInvariant(), "name")).OrderBy(x => x[0] == 'R' ? 0 : 1));
+        Assert.Equal(["Shah" + a + " Butt"], await On("/clients?q=", "shah" + a, "name"));
+        Assert.Equal([a + "ab Khan"], await On("/clients?by=first&q=", a, "name"));
+        Assert.Equal(2, (int)(await owner.Post("/flags", new { kind = "clients", on = true, q = a })).Ok()["changed"]!); // selected is what the list shows
+        (await owner.Post("/flags", new { kind = "clients", on = false, q = a })).Ok();
+
+        foreach (var company in new[] { a + " Traders", "New " + a + " Foods", "The" + a + "Mart" }) (await owner.Post("/suppliers", new { company, active = true })).Ok();
+        Assert.Equal([a + " Traders"], await On("/suppliers/browse?q=", a, "company"));
+        Assert.Equal(["New " + a + " Foods"], await On("/suppliers/browse?q=", a + " foo", "company"));
+        Assert.Equal(["The" + a + "Mart"], await On("/suppliers/browse?q=", a + "mart", "company"));
+
+        // Invoices and orders go by the client.
+        var v = await shop.Product();
+        foreach (var c in new[] { one, three }) await till.Sync("sale", till.Sale([(v, 1000, 11800, 1800)], "account", c));
+        Assert.Equal(1, (int)(await Owner("/invoices?q=" + a))["total"]!);
+        Assert.Equal(1, (int)(await Owner("/invoices?by=name&q=shah" + a))["total"]!);
+        Assert.Equal(1, (int)(await owner.Post("/flags", new { kind = "invoices", on = true, q = a })).Ok()["changed"]!);
+        foreach (var name in new[] { a + "ab", "Shah" + a }) (await owner.Post("/customer-orders", new { variantId = v, qty = 1000, name, storeId = shop.Lahore })).Ok();
+        Assert.Equal([a + "ab"], await On($"/customer-orders?storeId={shop.Lahore}&q=", a, "name"));
+        Assert.Equal(["Shah" + a], await On($"/customer-orders?storeId={shop.Lahore}&q=", "shah" + a, "name"));
+
+        // The pieces with an EPC, by the item's name.
+        foreach (var name in new[] { a + " soap", "Bath" + a })
+        {
+            (await owner.Post("/products", new { name, categoryId = shop.Category, taxRateId = shop.Gst, kind = "standard", unit = "pc", soldByWeight = false, trackExpiry = false, trackRfid = true, active = true, variants = new[] { new { label = "", sku = "", price = 11800, cost = 5000, reorderPoint = 0, reorderQty = 0, active = true } } })).Ok();
+            var item = (Guid)(await owner.Get("/variants?q=" + Uri.EscapeDataString(name))).Ok().Body![0]!["id"]!;
+            (await owner.Post("/rfid/link", new { variantId = item, storeId = shop.Lahore, epcs = new[] { Shop.Epc() }, addStock = true })).Ok();
+        }
+        foreach (var by in new[] { "", "name" })
+        {
+            Assert.Equal([a + " soap"], await On($"/rfid/tags?by={by}&q=", a, "name"));
+            Assert.Equal(["Bath" + a], await On($"/rfid/tags?by={by}&q=", "bath" + a, "name"));
+        }
+
+        foreach (var (fullName, n) in new[] { (a + " Tariq", 1), ("Ghulam" + a, 2) }) (await owner.Post("/admin/users", new { userName = (a + n).ToLowerInvariant() is var u && n == 2 ? "x" + u : u, fullName, roleId = shop.Roles["Supervisor"], storeId = shop.Lahore, active = true })).Ok();
+        Assert.Equal([a + " Tariq"], await On("/admin/users?q=", a, "fullName"));
+    }
+
     // ---------- invoices ----------
 
     [Fact]

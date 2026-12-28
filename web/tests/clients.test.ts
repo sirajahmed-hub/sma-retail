@@ -36,3 +36,12 @@ test('Name, where the window starts, also takes a company, a number or a phone',
   expect(ids('name', '1010')).toBe('c')
   expect(ids('name', 'HAIDER ali')).toBe('c')
 })
+
+test('what begins with the letters comes alone', () => {
+  const more: Person[] = [...people, { id: 'd', number: 1011, name: 'Shahzaib Khan', company: '', phone: '' }, { id: 'e', number: 1012, name: 'Rashid Ali', company: '', phone: '' }] as Person[]
+  const of = (text: string) => findClients(more, 'name', text).map((p) => p.id).join('')
+  expect(of('za')).toBe('a') // not Shahzaib
+  expect(of('ha')).toBe('cb') // a last name counts as well
+  expect(of('khan')).toBe('d')
+  expect(of('zaib')).toBe('d') // nothing begins with it, so the middle counts
+})

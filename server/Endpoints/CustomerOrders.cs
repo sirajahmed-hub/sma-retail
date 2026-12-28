@@ -33,6 +33,10 @@ public static class CustomerOrderEndpoints
     {
         var rows = db.CustomerOrders.AsNoTracking().Where(o => (store == null || o.StoreId == store) && (status == "all" || o.Status == status));
         foreach (var w in Common.Words(q)) { var like = Common.Like(w); rows = rows.Where(o => EF.Functions.Like(o.Name, like) || EF.Functions.Like(o.Company, like) || EF.Functions.Like(o.Phone, like) || EF.Functions.Like(o.Description, like)); }
+        var start = Common.Start(q ?? "");
+        var second = rows;
+        foreach (var word in Common.Words(q).Select(Common.Word)) second = second.Where(o => EF.Functions.Like(" " + o.Name, word) || EF.Functions.Like(" " + o.Company, word) || EF.Functions.Like(" " + o.Description, word));
+        if (Common.Words(q).Length > 0) rows = await rows.Best(rows.Where(o => EF.Functions.Like(o.Name, start) || EF.Functions.Like(o.Company, start) || EF.Functions.Like(o.Phone, start) || EF.Functions.Like(o.Description, start)), second);
         // By name, as in the old log, so everything one person waits for stands together.
         return await rows.OrderBy(o => o.Status == "open" ? 0 : 1).ThenBy(o => o.Name).ThenBy(o => o.OrderedAt).Take(most).Select(o => new
         {

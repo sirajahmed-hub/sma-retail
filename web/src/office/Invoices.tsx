@@ -55,6 +55,7 @@ export default function Invoices() {
   const flagged = async () => {
     const rows = await allRows<Row>('/invoices' + query({ show: 'flagged', storeId: store }), 100)
     if (!rows.length && here) rows.push(here)
+    if (!rows.length) throw new Error('Select the invoices first.')
     const sheets = []
     for (const r of rows) sheets.push(await one(r.id))
     print(<>{sheets}</>)
@@ -65,11 +66,11 @@ export default function Invoices() {
       foot={<tr><td colSpan={5}>Total owed</td><td className="n">{rs(rows.reduce((n, r) => n + r.balance, 0))}</td></tr>} />)
   }
   const csv = async () => { const rows = await allRows<Row>(s.path, 50_000); saveCsv('invoices.csv', ['Invoice No', 'Date', 'First Name', 'Last Name', 'Company', 'Acct No', 'Total', 'Balance', 'Penalty', 'Discounted', 'Sold By', 'Last Paid', 'Last Amount', 'Tax 1', 'Tax 2'], rows.map((r) => [r.receiptNo, r.date.slice(0, 10), r.customer?.firstName, r.customer?.lastName, r.customer?.company, r.customer?.accountNo, r.total / 100, r.balance / 100, r.penalty / 100, r.discount / 100, r.soldBy, r.lastPaid?.slice(0, 10), r.lastPaidAmount / 100, r.tax1 / 100, r.tax2 / 100])) }
-  const mayDelete = can('void') && !!here && !here.voided
+  const mayDelete = can('void') && (here ? !here.voided : s.picked > 0 && s.show !== 'off')
   return (
     <RecordWindow title="INVOICES" sub={tab !== 'browse' && here && `${here.receiptNo}${full ? `, ${full.customer.name}` : ''}`} tabs={[['browse', 'Browse'], ['detail', 'Detail', !here], ['payment', 'Payment', !here]]} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go: s.setAt }} tools={[
       CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
-      { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Current invoice', () => here && void run(async () => print(await one(here.id)))], ['The selected invoices', () => void run(flagged)], ['Account statements', () => setOpen('statement')], ['Receivables', () => void run(receivables)], ['Save the list as a file (CSV)', () => void run(csv)]] },
+      { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Current invoice', () => void run(async () => { if (!here) throw new Error('Click an invoice first.'); print(await one(here.id)) })], ['The selected invoices', () => void run(flagged)], ['Account statements', () => setOpen('statement')], ['Receivables', () => void run(receivables)], ['Save the list as a file (CSV)', () => void run(csv)]] },
       can('void') && { text: 'Delete', icon: <Trash2 size={19} />, off: !mayDelete, act: () => void ticksSaved().then(() => setOpen('delete')), title: 'Delete the selected invoices' },
       common.flags, common.find, common.sort, common.split,
       { text: 'Stat', icon: <ChartPie size={19} />, act: () => setOpen('stat'), title: 'How much is owed, and for how long' },
@@ -86,7 +87,7 @@ export default function Invoices() {
       {open === 'statement' && <StatementDialog customer={tab !== 'browse' && full ? full.customer : undefined} onPrint={print} onClose={() => setOpen(null)} />}
       {open === 'stat' && <Status storeId={store} today={today} onClose={() => setOpen(null)} />}
       {open === 'head' && <Head onClose={() => setOpen(null)} />}
-      {open === 'delete' && here && <DeleteDialog here={here} storeId={store} ticks={tab === 'browse'} onClose={() => setOpen(null)} onDone={() => { setTab('browse'); changed() }} />}
+      {open === 'delete' && <DeleteDialog here={here} storeId={store} ticks={tab === 'browse'} onClose={() => setOpen(null)} onDone={() => { setTab('browse'); s.unmark(); changed() }} />}
       {open === 'penalty' && (full ? <Penalty x={full} onClose={() => setOpen(null)} onDone={changed} /> : <Modal title="Penalty" width={420} onClose={() => setOpen(null)}><div className="loading" /></Modal>)}
       {open === 'refund' && full && <PaymentDialog title={`Refund on ${full.receiptNo}`} owed={0} reason action="Record refund" onClose={() => setOpen(null)} save={async (b) => { await api(`/invoices/${full.id}/refund`, { body: { ...b, reason: b.note } }); changed() }}><p className="muted small">For money a client paid on this invoice and gets back. For goods that come back, use Return at the till.</p></PaymentDialog>}
       {open === 'help' && <HelpBox title="Invoices" onClose={() => setOpen(null)}>
@@ -164,12 +165,13 @@ function Penalty({ x, onClose, onDone }: { x: Full; onClose: () => void; onDone:
 }
 
 /** Deletes the selected invoices. Without a selection it is the marked one. */
-function DeleteDialog({ here, storeId, ticks, onClose, onDone }: { here: Row; storeId: string; ticks: boolean; onClose: () => void; onDone: () => void }) {
+function DeleteDialog({ here, storeId, ticks, onClose, onDone }: { here?: Row; storeId: string; ticks: boolean; onClose: () => void; onDone: () => void }) {
   const { data, error } = useApi<{ total: number; rows: Row[] }>(ticks ? '/invoices' + query({ show: 'flagged', storeId, take: 100 }) : null)
   const [reason, setReason] = useState('')
   const say = useToast()
   if (ticks && !data) return <Modal title="Delete" width={480} onClose={onClose}>{error ? <Notice kind="bad">{error}</Notice> : <div className="loading" />}</Modal>
-  const rows = data?.rows.length ? data.rows : [here]
+  const rows = data?.rows.length ? data.rows : here ? [here] : []
+  if (!rows.length) return <Modal title="Delete" width={440} onClose={onClose} footer={<Btn look="primary" data-first="" onClick={onClose}>OK</Btn>}><p>Nothing is selected.</p></Modal>
   const what = rows.length === 1 ? `invoice ${rows[0].receiptNo}` : plural(rows.length, 'invoice')
   return (
     <FormModal title={`Delete ${what}?`} action={rows.length === 1 ? 'Delete invoice' : `Delete ${plural(rows.length, 'invoice')}`} look="danger" width={480} disabled={!reason.trim()} onClose={onClose}

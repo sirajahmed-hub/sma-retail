@@ -67,11 +67,11 @@ public static class BrowseEndpoints
         {
             var store = me.StoreFilter(storeId);
             var seesCost = me.Can(Perm.Cost);
-            var query = db.Variants.AsNoTracking().Matching(db, q, by).Where(v => show == "off" ? !v.Active || !v.Product!.Active : v.Active && v.Product!.Active);
+            var query = db.Variants.AsNoTracking().Where(v => show == "off" ? !v.Active || !v.Product!.Active : v.Active && v.Product!.Active);
             if (categoryId is { } dept) query = query.Where(v => v.Product!.CategoryId == dept);
             if (show == "flagged" || ticked == true) query = query.Where(v => v.Flagged);
             var limits = await settings.Limits();
-            query = OfLevel(query, db, show, store, limits);
+            query = await OfLevel(query, db, show, store, limits).Typed(db, q, by);
             Expression<Func<Variant, object?>> order = sort switch
             {
                 "code" => v => v.Sku,
@@ -153,13 +153,15 @@ public static class BrowseEndpoints
         {
             var store = me.StoreFilter(storeId);
             var typed = (code ?? "").Trim().ToUpperInvariant();
+            // Some scanners send a 12-digit barcode with a 0 in front, and Excel drops that 0. Both are the same barcode.
+            var other = !typed.All(char.IsAsciiDigit) ? typed : typed.Length == 12 ? "0" + typed : typed.Length == 13 && typed[0] == '0' ? typed[1..] : typed;
             var (found, by) = (id, "");
             RfidTag? piece = null;
             if (found is null)
             {
                 if (typed == "") throw new Refuse("code.needed", "Scan or type a SKU, a barcode or an EPC.");
                 if (await db.Variants.Where(v => v.Sku == typed).Select(v => (Guid?)v.Id).FirstOrDefaultAsync() is { } sku) (found, by) = (sku, "SKU");
-                else if (await db.Variants.Where(v => v.Barcode == typed).Select(v => (Guid?)v.Id).FirstOrDefaultAsync() is { } barcode) (found, by) = (barcode, "barcode");
+                else if (await db.Variants.Where(v => v.Barcode == typed || v.Barcode == other).OrderByDescending(v => v.Barcode == typed).Select(v => (Guid?)v.Id).FirstOrDefaultAsync() is { } barcode) (found, by) = (barcode, "barcode");
                 else if (Epc.Clean(typed) is { } epc && await db.RfidTags.AsNoTracking().FirstOrDefaultAsync(t => t.Epc == epc) is { } tag) (found, by, piece) = (tag.VariantId, "EPC", tag);
                 else if (await db.RfidTags.AsNoTracking().Where(t => t.Serial == typed).Take(2).ToListAsync() is [var only]) (found, by, piece) = (only.VariantId, "serial number", only);
             }
@@ -167,7 +169,7 @@ public static class BrowseEndpoints
             if (found is null)
             {
                 // Not a whole code. It may be a part of one, or of a name.
-                var some = await db.Variants.AsNoTracking().Matching(db, typed).Where(v => v.Active && v.Product!.Active).OrderBy(v => v.Product!.Name).ThenBy(v => v.Sku).Take(20)
+                var some = await (await db.Variants.AsNoTracking().Where(v => v.Active && v.Product!.Active).Typed(db, typed)).OrderBy(v => v.Product!.Name).ThenBy(v => v.Sku).Take(20)
                     .Select(v => new { v.Id, v.Product!.Name, v.Label, v.Sku, v.Barcode, v.Product.Kind, OnHand = db.StockLevels.Where(l => l.VariantId == v.Id && (store == null || l.StoreId == store)).Sum(l => l.OnHand) }).ToListAsync();
                 if (some.Count == 1) found = some[0].Id; else like.AddRange(some);
             }
@@ -175,7 +177,7 @@ public static class BrowseEndpoints
 
             var item = await db.Variants.AsNoTracking().Where(v => v.Id == found).Select(v => new
             {
-                v.Id, v.ProductId, v.Product!.Name, v.Label, v.Sku, v.Barcode, v.Price, v.Bin, v.ReorderPoint, v.Product.Kind, v.Product.Unit, v.Product.TrackExpiry, v.Product.TrackRfid, v.Product.Serialized, v.Product.SoldByWeight, Active = v.Active && v.Product.Active,
+                v.Id, v.ProductId, v.Product!.Name, v.Label, v.Sku, v.Barcode, v.Price, v.Bin, v.ReorderPoint, v.Product.Kind, v.Product.Unit, v.Product.TrackExpiry, v.Product.TrackRfid, v.Product.Serialized, v.Product.SoldByWeight, Active = v.Active && v.Product.Active, Supplier = db.Suppliers.Where(s => s.Id == v.Product.SupplierId).Select(s => s.Name).FirstOrDefault(),
                 Dept = db.Categories.Where(c => c.Id == v.Product.CategoryId).Select(c => c.Name).FirstOrDefault(), DeptColour = db.Categories.Where(c => c.Id == v.Product.CategoryId).Select(c => c.Colour).FirstOrDefault(), Photo = db.Photos.Where(p => p.OwnerId == v.ProductId).Select(p => (DateTime?)p.ChangedAt).FirstOrDefault(),
                 Epcs = db.RfidTags.Count(t => t.VariantId == v.Id && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")),
                 Epc = db.RfidTags.Where(t => t.VariantId == v.Id && (store == null || t.StoreId == store) && (t.Status == "in-stock" || t.Status == "missing")).OrderBy(t => t.Epc).Select(t => t.Epc).FirstOrDefault(),
@@ -223,7 +225,7 @@ public static class BrowseEndpoints
 
         api.MapGet("/clients", async (string? q, string? by, string? show, bool? ticked, string? sort, bool? desc, int? skip, int? take, Db db) =>
         {
-            var query = Clients(db, q, by, show).AsNoTracking();
+            var query = (await Clients(db, q, by, show)).AsNoTracking();
             if (ticked == true) query = query.Where(c => c.Flagged);
             Expression<Func<Customer, object?>> order = sort switch
             {
@@ -243,7 +245,7 @@ public static class BrowseEndpoints
 
         api.MapGet("/suppliers/browse", async (string? q, string? by, string? show, bool? ticked, string? sort, bool? desc, int? skip, int? take, Db db) =>
         {
-            var query = Sellers(db, q, by, show).AsNoTracking();
+            var query = (await Sellers(db, q, by, show)).AsNoTracking();
             if (ticked == true) query = query.Where(s => s.Flagged);
             Expression<Func<Supplier, object?>> order = sort switch
             {
@@ -293,17 +295,17 @@ public static class BrowseEndpoints
             {
                 case "items":
                     Need(Perm.Products, Perm.Stock, Perm.Purchasing);
-                    return await Tick(everything ? db.Variants : ids is null ? db.Variants.Matching(db, b.Q, b.By).Where(v => v.Active && v.Product!.Active) : db.Variants.Where(v => ids.Contains(v.Id)), db.Variants);
+                    return await Tick(everything ? db.Variants : ids is null ? await db.Variants.Where(v => v.Active && v.Product!.Active).Typed(db, b.Q, b.By) : db.Variants.Where(v => ids.Contains(v.Id)), db.Variants);
                 case "clients":
                     Need(Perm.Customers);
-                    return await Tick(everything ? db.Customers : ids is null ? Clients(db, b.Q, b.By, null) : db.Customers.Where(v => ids.Contains(v.Id)), db.Customers);
+                    return await Tick(everything ? db.Customers : ids is null ? await Clients(db, b.Q, b.By, null) : db.Customers.Where(v => ids.Contains(v.Id)), db.Customers);
                 case "suppliers":
                     Need(Perm.Purchasing);
-                    return await Tick(everything ? db.Suppliers : ids is null ? Sellers(db, b.Q, b.By, null) : db.Suppliers.Where(v => ids.Contains(v.Id)), db.Suppliers);
+                    return await Tick(everything ? db.Suppliers : ids is null ? await Sellers(db, b.Q, b.By, null) : db.Suppliers.Where(v => ids.Contains(v.Id)), db.Suppliers);
                 case "invoices":
                     Need(Perm.Customers, Perm.Money);
                     var invoices = InvoiceEndpoints.Fitting(db, me, null, null, "all", null);
-                    return await Tick(everything ? invoices : ids is null ? InvoiceEndpoints.Fitting(db, me, b.Q, b.By, null, null) : invoices.Where(s => ids.Contains(s.Id)), invoices);
+                    return await Tick(everything ? invoices : ids is null ? await InvoiceEndpoints.Found(db, me, b.Q, b.By, null, null) : invoices.Where(s => ids.Contains(s.Id)), invoices);
                 default: throw new Refuse("flags.kind", "That list has no flags.");
             }
         }).Needs(Perm.Products, Perm.Stock, Perm.Purchasing, Perm.Customers, Perm.Money);
@@ -362,18 +364,34 @@ public static class BrowseEndpoints
             || EF.Functions.Like(c.City, like) || EF.Functions.Like(c.Email, like) || EF.Functions.Like(c.ClientType, like) || EF.Functions.Like(c.AccountNo, like)),
     };
 
-    private static IQueryable<Customer> Clients(Db db, string? q, string? by, string? show)
+    /// <summary>The people and companies that fit. A first name, a last name and a company count alike as a beginning.</summary>
+    private static async Task<IQueryable<T>> Fitting<T>(IQueryable<T> rows, string? q, string? by) where T : Party
+    {
+        var words = Common.Words(q);
+        if (words.Length == 0) return rows;
+        foreach (var w in words) rows = Named(rows, Common.Like(w), by);
+        var start = Common.Start(q!);
+        if (!string.IsNullOrEmpty(by)) return await rows.Best(Named(rows, start, by));
+        var second = rows;
+        foreach (var word in words.Select(Common.Word)) second = second.Where(c => EF.Functions.Like(" " + c.Name, word) || EF.Functions.Like(" " + c.Company, word) || EF.Functions.Like(" " + c.City, word) || EF.Functions.Like(" " + c.ClientType, word));
+        return await rows.Best(rows.Where(c => EF.Functions.Like(c.Name, start) || EF.Functions.Like(c.FirstName, start) || EF.Functions.Like(c.LastName, start) || EF.Functions.Like(c.Company, start)
+            || EF.Functions.Like(c.AccountNo, start) || EF.Functions.Like(c.Phone, start) || EF.Functions.Like(c.Mobile, start)), second);
+    }
+
+    private static async Task<IQueryable<Customer>> Clients(Db db, string? q, string? by, string? show)
     {
         var rows = Show(db.Customers, show);
         if (show == "owing") rows = rows.Where(c => c.Balance > 0);
-        foreach (var w in Common.Words(q)) rows = by == "number" ? rows.Where(c => c.Number.ToString() == w) : Named(rows, Common.Like(w), by);
+        if (by != "number") return await Fitting(rows, q, by);
+        foreach (var w in Common.Words(q)) rows = rows.Where(c => c.Number.ToString() == w);
         return rows;
     }
 
-    private static IQueryable<Supplier> Sellers(Db db, string? q, string? by, string? show)
+    private static async Task<IQueryable<Supplier>> Sellers(Db db, string? q, string? by, string? show)
     {
         var rows = Show(db.Suppliers, show);
-        foreach (var w in Common.Words(q)) rows = by == "number" ? rows.Where(s => EF.Functions.Like(s.Code, Common.Like(w))) : Named(rows, Common.Like(w), by);
+        if (by != "number") return await Fitting(rows, q, by);
+        foreach (var w in Common.Words(q)) rows = rows.Where(s => EF.Functions.Like(s.Code, Common.Like(w)));
         return rows;
     }
 }

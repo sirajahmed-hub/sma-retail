@@ -52,9 +52,48 @@ public static class Common
                     || db.RfidTags.Any(t => t.VariantId == v.Id && (EF.Functions.Like(t.Epc, like) || t.Serial == w.ToUpper())));
             else
                 items = items.Where(v => EF.Functions.Like(v.Product!.Name, like) || EF.Functions.Like(v.Label, like) || EF.Functions.Like(v.Sku, like) || v.Barcode == w || db.RfidTags.Any(t => t.VariantId == v.Id && t.Serial == w.ToUpper())
-                    || db.Categories.Any(c => c.Id == v.Product!.CategoryId && EF.Functions.Like(c.Name, like)));
+                    || db.Categories.Any(c => c.Id == v.Product!.CategoryId && EF.Functions.Like(c.Name, like)) || db.Suppliers.Any(s => s.Id == v.Product!.SupplierId && EF.Functions.Like(s.Name, like)));
         }
         return items;
+    }
+
+    /// <summary>Finds what begins with the text.</summary>
+    public static string Start(string text) => Like(text.Trim())[1..];
+    /// <summary>Finds a word that begins with the text, in " " + the words to look in.</summary>
+    public static string Word(string text) => "% " + Start(text);
+
+    /// <summary>
+    /// How every search in the office answers: what begins with the typed letters comes alone. Only when nothing does, the next way counts, and at last everything that has the letters somewhere.
+    /// So "sa" gives Sabroso and Safeguard, not everything with "sa" in the middle, and "sauce" still finds Ranch Sauce.
+    /// </summary>
+    public static async Task<IQueryable<T>> Best<T>(this IQueryable<T> all, params IQueryable<T>[] ways)
+    {
+        foreach (var way in ways) if (await way.AnyAsync()) return way;
+        return all;
+    }
+
+    /// <summary>What a person types to find an item, a letter at a time. It goes by <paramref name="items"/>, so filter those first.</summary>
+    public static async Task<IQueryable<Variant>> Typed(this IQueryable<Variant> items, Db db, string? q, string? by = null)
+    {
+        var all = items.Matching(db, q, by);
+        var words = Words(q);
+        if (words.Length == 0 || by is "epc" or "code") return all;
+        var start = Start(q!);
+        if (by is not (null or "" or "name")) return await all.Best(by switch
+        {
+            "sku" => all.Where(v => EF.Functions.Like(v.Sku, start)),
+            "barcode" => all.Where(v => EF.Functions.Like(v.Barcode!, start)),
+            "dept" => all.Where(v => db.Categories.Any(c => c.Id == v.Product!.CategoryId && EF.Functions.Like(c.Name, start))),
+            _ => all.Where(v => db.Suppliers.Any(s => s.Id == v.Product!.SupplierId && EF.Functions.Like(s.Name, start))),
+        });
+        IQueryable<Variant> named = all, kept = all;
+        foreach (var word in words.Select(Word))
+        {
+            named = named.Where(v => EF.Functions.Like(" " + v.Product!.Name, word) || EF.Functions.Like(" " + v.Label, word));
+            kept = kept.Where(v => EF.Functions.Like(" " + v.Product!.Name, word) || db.Categories.Any(c => c.Id == v.Product!.CategoryId && EF.Functions.Like(" " + c.Name, word)) || db.Suppliers.Any(s => s.Id == v.Product!.SupplierId && EF.Functions.Like(" " + s.Name, word)));
+        }
+        return by == "name" ? await all.Best(all.Where(v => EF.Functions.Like(v.Product!.Name, start)), named)
+            : await all.Best(all.Where(v => EF.Functions.Like(v.Product!.Name, start) || EF.Functions.Like(v.Sku, start)), named, kept);
     }
 
     /// <summary>

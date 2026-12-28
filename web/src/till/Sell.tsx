@@ -9,9 +9,12 @@ import { Btn, Confirm, Empty, Field, FormModal, Modal, MoneyBox, usePrint, useTo
 import { AddLyingBtn, CartDiscountDialog, CloseShiftDialog, DoneDialog, DrawerDialog, HeldDialog, HoldDialog, LineDialog, LogOutDialog, OffersDialog, PayDialog, PiecesDialog, ReceiptsDialog, SyncDialog, TagsDialog, TaxDialog, useApproval, WeightDialog } from './dialogs'
 import { AlarmBar } from '../lib/alarm'
 import { CustomerHistory, CustomerOrders, EditCustomer, FindCustomer, ShipToDialog } from './clients'
-import { FindItem, findItems, type Found } from './FindItem'
+import { useScanner } from '../lib/scanner'
+import { FindItem, type Found } from './FindItem'
+import { named } from './look'
 import { addressOf, notAdded, readerTrouble, till, useTill, type Good, type Line, type Sold } from './engine'
-import { ProfileDialog, usesOffice } from './Profile'
+import { usesOffice } from '../lib/account'
+import { ProfileDialog } from './Profile'
 import { Receipt } from './Receipt'
 
 type Dialog = 'pay' | 'discount' | 'coupon' | 'hold' | 'held' | 'receipts' | 'receipt' | 'return' | 'cash' | 'shift' | 'close' | 'tags' | 'sync' | 'offers' | 'clear' | 'me' | 'out' | 'find' | 'c-find' | 'c-new' | 'c-edit' | 'c-ship' | 'c-history' | 'orders' | 'tax' | null
@@ -103,8 +106,8 @@ export function Sell() {
     if (serials.length > 1) { setQ(''); setChoosing({ title: 'More than one item has this serial number', serial: code }); return }
     if (isReceiptNo(code)) { setQ(''); setLook({ text: cleanCode(code), many: 1 }); setDialog('receipt'); return } // the barcode at the foot of a receipt
     if (/^\d{6,}$/.test(code)) { setQ(''); say(`No item has the code ${code}.`, true); return } // a barcode nobody knows is not a name
-    const named = findItems(s.goods, 'name', code)
-    if (named.length === 1) { setQ(''); add(named[0], times * 1000) } else { setQ(''); find(code, times) }
+    const fits = named(s.goods, code)
+    if (fits.length === 1) { setQ(''); add(fits[0], times * 1000) } else { setQ(''); find(code, times) }
   }
   const move = (e: Press) => {
     const way = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
@@ -162,6 +165,7 @@ export function Sell() {
   const keys = menus[menu]
   const now = useRef(keys)
   now.current = keys
+  useScanner()
   // A scanner types wherever the cursor happens to be, so keep it in the entry box.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -234,7 +238,7 @@ export function Sell() {
 
         <form className="entry" onSubmit={(e) => { e.preventDefault(); enter() }}>
           <label htmlFor="stock-code">SKU</label>
-          <div className="search"><ScanBarcode size={22} aria-hidden /><input id="stock-code" ref={scan} className="input" placeholder="Scan, or type a SKU, name or EPC and press Enter" autoComplete="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={move} /></div>
+          <div className="search"><ScanBarcode size={22} aria-hidden /><input id="stock-code" ref={scan} data-scan="" className="input" placeholder="Scan a barcode, or type a SKU, name or EPC and press Enter" autoComplete="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={move} /></div>
           <Btn look="primary" type="submit" className="ok">OK</Btn>
           <Btn className="ok" icon={<Search size={18} />} onClick={() => find(q.trim())}>Find Item</Btn>
         </form>

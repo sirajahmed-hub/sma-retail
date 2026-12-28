@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Trash2, UserRoundPlus } from 'lucide-react'
 import { api, messageOf, query } from '../lib/api'
 import { ClientEntry, LEVELS, type Client } from '../lib/client'
+import { best } from '../lib/look'
 import { count, dateTime, day, matches, money, percent, qty as showQty, rs } from '../lib/format'
-import { Grid, gridKey, type GridCol } from '../lib/grid'
+import { Grid, gridKey, unmarked, type GridCol } from '../lib/grid'
 import { Btn, Check, Empty, Field, FormModal, Modal, Notice, QtyBox, Table, Tag, useToast, useTry } from '../lib/ui'
 import { Say } from './FindItem'
 import { addressOf, till, useTill, type ClientDetails, type Good, type Person, type Sold } from './engine'
@@ -25,7 +26,11 @@ export function findClients(all: Person[], way: ClientWay, text: string): Person
     // Name is where the window starts, so it also takes a company, a phone number or a customer number.
     name: (c) => matches(t, c.name, c.company, custNo(c)) || phone(c), company: (c) => matches(t, c.company), number: (c) => matches(t, custNo(c), String(c.number)), phone, email: (c) => matches(t, c.email),
   }
-  return all.filter((c) => !t || fits[way](c)).sort((a, b) => Number(!by(a)) - Number(!by(b)) || up(by(a), by(b)) || up(a.name, b.name))
+  const found = all.filter((c) => !t || fits[way](c))
+  // What begins with the typed letters comes alone: a first name, a last name, a company or a number. When nothing does, everything that fits is shown.
+  const starts: Record<ClientWay, (c: Person) => (string | undefined)[]> = { name: (c) => [c.name, ...c.name.split(/\s+/), c.company, custNo(c), c.phone, c.mobile], company: (c) => [c.company], number: (c) => [custNo(c), String(c.number)], phone: (c) => [c.phone, c.mobile], email: (c) => [c.email] }
+  const first = t ? found.filter((c) => starts[way](c).some((x) => x?.toLowerCase().startsWith(t.toLowerCase()))) : []
+  return (first.length ? first : found).sort((a, b) => Number(!by(a)) - Number(!by(b)) || up(by(a), by(b)) || up(a.name, b.name))
 }
 
 type Full = ClientDetails & { creditLeft: number }
@@ -74,14 +79,14 @@ export function FindCustomer({ onClose, onNew }: { onClose: () => void; onNew: (
   const { catalog, online, user } = useTill()
   const [way, setWay] = useState<ClientWay>('name')
   const [text, setText] = useState('')
-  const [at, setAt] = useState(0)
+  const [at, setAt] = useState(unmarked()) // nobody is chosen until someone chooses
   const [help, setHelp] = useState(false)
   // Edit and History take the place of the list and come back to it. Neither puts the client on the sale.
   const [opened, setOpened] = useState<{ what: 'edit' | 'history'; c: Person } | null>(null)
   const box = useRef<HTMLInputElement>(null)
   const server = online && !user?.offline
   const rows = useMemo(() => findClients(catalog?.customers ?? [], way, text), [catalog, way, text])
-  const mark = Math.min(at, rows.length - 1), marked = rows[mark] as Person | undefined
+  const mark = Math.min(at < 0 && text.trim() && rows.length === 1 ? 0 : at, rows.length - 1), marked = rows[mark] as Person | undefined
   const pick = (c?: Person) => { if (!c) return; till.setCustomer(c); onClose() }
 
   // Addresses and birthdays are not saved on the till. They are asked for the lines in sight, and forgotten with this window.
@@ -103,7 +108,7 @@ export function FindCustomer({ onClose, onNew }: { onClose: () => void; onNew: (
     setAt(Math.max(0, here < 0 ? place('') : here))
   }
 
-  const by = (w: ClientWay) => { setWay(w); setText(''); setAt(0); box.current?.focus() }
+  const by = (w: ClientWay) => { setWay(w); setText(''); setAt(unmarked()); box.current?.focus() }
   const show = (what: 'edit' | 'history') => marked && setOpened({ what, c: marked })
   const finds = ways.map(([w, key, name]) => ({ key, text: name, act: () => by(w), on: way === w, off: false }))
   const keys = [{ key: 'F2', text: 'History', act: () => show('history'), off: !server || !marked }, { key: 'F3', text: 'New', act: onNew, off: !server }, { key: 'F10', text: 'Edit', act: () => show('edit'), off: !server || !marked }, { key: 'F12', text: 'Cancel', act: onClose, off: false }]
@@ -128,10 +133,10 @@ export function FindCustomer({ onClose, onNew }: { onClose: () => void; onNew: (
   return (
     <Modal title="FIND CLIENT" width={1280} onClose={onClose}>
       <form className="find-item" onSubmit={(e) => { e.preventDefault(); pick(marked) }}>
-        <div className="look-for"><label htmlFor="look-client">Search</label><input id="look-client" ref={box} data-first="" className="input" autoComplete="off" spellCheck={false} placeholder={`Type ${ways.find(([w]) => w === way)![3]}`} value={text} onChange={(e) => { setText(e.target.value); setAt(0) }} onKeyDown={(e) => { const to = gridKey(e.key, mark, rows.length); if (to !== null) { e.preventDefault(); setAt(to) } }} /><Btn onClick={() => setHelp(true)}>Help</Btn></div>
+        <div className="look-for"><label htmlFor="look-client">Search</label><input id="look-client" ref={box} data-first="" className="input" autoComplete="off" spellCheck={false} placeholder={`Type ${ways.find(([w]) => w === way)![3]}`} value={text} onChange={(e) => { setText(e.target.value); setAt(unmarked()) }} onKeyDown={(e) => { const to = e.key === 'Enter' && !marked && text.trim() && rows.length ? 0 : gridKey(e.key, mark, rows.length); if (to !== null) { e.preventDefault(); setAt(to) } }} /><Btn onClick={() => setHelp(true)}>Help</Btn></div>
         <div className="keys-row five" role="group" aria-label="Search by">{finds.map((k) => <button key={k.key} type="button" className="fkey" aria-pressed={k.on} onClick={k.act}><span>{k.text}</span><kbd>{k.key}</kbd></button>)}</div>
         <div className="list-and-facts"><Grid label="Clients" cols={cols} count={rows.length} row={(i) => rows[i]} at={mark} onAt={setAt} onOpen={(c) => pick(c)} sort={way} onSort={(k) => by(k as ClientWay)} need={need} empty={text ? `Nobody matches “${text.trim()}”.` : 'No clients yet.'} />
-          {marked && <ClientFacts c={marked} full={full[marked.id]} note={server ? failed : 'Offline: the rest shows when this till is connected.'} />}</div>
+          {marked ? <ClientFacts c={marked} full={full[marked.id]} note={server ? failed : 'Offline: the rest shows when this till is connected.'} /> : <section className="client-facts none">{rows.length > 0 && 'Choose a client to see everything about them.'}</section>}</div>
         <div className="keys-row five" role="group" aria-label="Keys">{keys.map((k) => <button key={k.key} type="button" className="fkey" disabled={k.off} onClick={k.act}><span>{k.text}</span><kbd>{k.key}</kbd></button>)}<button type="submit" className="fkey ok" disabled={!marked}><span>OK</span><kbd>Enter</kbd></button></div>
       </form>
       {help && <Say title="Help" onClose={() => setHelp(false)}><p>Press <b>Name</b>, <b>Company</b>, <b>Cust No.</b>, <b>Phone</b> or <b>Email</b> to choose what to search in. The list is sorted by it. Then type in <b>Search</b>.</p><p style={{ marginTop: 8 }}>Choose a line with the arrow keys or the mouse and press <b>Enter</b> to put the client on the sale. Scroll the list sideways for more columns. <b>Edit</b> opens everything to change it, and <b>History</b> shows what they bought.</p></Say>}
@@ -215,7 +220,7 @@ export function CustomerOrders({ chosen, onClose }: { chosen?: Good; onClose: ()
     onClose()
   }
   if (making && chosen) return <NewOrder good={chosen} onClose={() => setMaking(false)} onDone={() => { setMaking(false); void load() }} />
-  const list = rows?.filter((o) => matches(q, o.name, o.company, o.phone, o.description, o.sku))
+  const list = rows && best(rows, q, (o) => [o.name, o.company, o.phone, o.description, o.sku], [(o) => [o.name, o.company, o.description]], (o) => [o.name, o.company, o.phone, o.description, o.sku])
   return (
     <Modal title="Customer orders" width={860} onClose={onClose} footer={<><Btn disabled={!chosen} onClick={() => setMaking(true)}>{chosen ? `Order ${chosen.name} for a customer` : 'Put an item on the sale first to order it'}</Btn><span className="grow" /><Btn look="primary" onClick={onClose}>Close</Btn></>}>
       <div className="stack">

@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { Grid } from '../src/lib/grid'
+import { Grid, gridKey, pageOf, unmarked } from '../src/lib/grid'
 import { Table } from '../src/lib/ui'
 
 type Row = { id: string; name: string }
@@ -21,6 +21,29 @@ describe('a sheet such as the inventory', () => {
     expect(shown(sheet(62, 10))).toEqual(from(11, 20))
     expect(sheet(62, 10)).toContain('<b>11 to 20</b> of 62 items')
     expect(shown(sheet(62, 61))).toEqual([61, 62])
+  })
+  it('marks nothing until someone does, on any page', () => {
+    for (const page of [0, 2, 6]) {
+      const html = sheet(62, unmarked(page))
+      expect(shown(html)).toEqual(from(page * 10 + 1, Math.min(62, page * 10 + 10)))
+      expect(html).not.toContain('aria-selected="true"')
+    }
+    expect(sheet(62, 12)).toContain('aria-selected="true"')
+    expect([pageOf(unmarked(6), 62), pageOf(unmarked(6), 41), pageOf(unmarked(3), 0), pageOf(25, 62)]).toEqual([6, 4, 0, 2])
+  })
+  it('tells the box at the top which rows are on the page, and offers all pages under the list', () => {
+    const rows = list(25), html = (at: number, n: number) => renderToStaticMarkup(createElement(Grid<Row>, { label: 'Items', paged: ['item', 'items'], cols: [{ key: 'f', head: '', w: 38, sort: false, top: (a, b) => `rows ${a} to ${b}`, cell: () => '' }], count: 25, row: (i) => rows[i], at, onAt: () => {}, empty: '', select: { n, on: () => true, page: () => {}, all: () => {}, none: () => {} } }))
+    expect(html(unmarked(), 10)).toContain('rows 0 to 10')
+    expect(html(unmarked(2), 10)).toContain('rows 20 to 25')
+    expect(html(unmarked(), 10)).toContain('Select all 25')
+    expect(html(unmarked(), 25)).not.toContain('Select all')
+    expect(html(unmarked(), 0)).not.toContain('Select all')
+  })
+  it('goes to the first row in sight with the first key', () => {
+    for (const key of ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp']) expect([gridKey(key, unmarked(), 62), gridKey(key, unmarked(2), 62)]).toEqual([0, 20])
+    expect(gridKey('ArrowDown', unmarked(), 0)).toBeLessThan(0)
+    expect(gridKey('Enter', unmarked(), 62)).toBeNull()
+    expect([gridKey('ArrowDown', 0, 62), gridKey('ArrowUp', 0, 62), gridKey('ArrowDown', 61, 62)]).toEqual([1, 0, 61])
   })
   it('gives the second half of a split sheet a page of its own', () => { expect(shown(sheet(62, 35, true))).toEqual(from(1, 10)) })
   it('has no page buttons when everything fits, and none at all when it is empty', () => {

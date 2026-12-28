@@ -64,7 +64,7 @@ export default function Inventory() {
   const sheet = useMemo<Sheet<Row>>(() => ({ path: '/inventory', kind: 'items', cols: cols(zone, seesCost, taxInside), sort: 'name', mayFlag: can('products', 'stock', 'purchasing'), name: ['item', 'items'], front: { sku: ['code'] }, extra: { storeId: store || undefined }, shape: withFigures as never,
     by: [['', 'Anything'], ['sku', 'SKU'], ['barcode', 'Barcode'], ['name', 'Descrip'], ['dept', 'Dept'], ['supplier', 'Supplier'], ['epc', 'EPC']], show: [['', 'All items'], ['flagged', 'Only selected'], ['low', 'Only running low'], ['out', 'Only out of stock'], ['high', 'Only high'], ['off', 'Only deleted']] }), [zone, seesCost, store, taxInside]) // eslint-disable-line
   const [tab, setTab] = useState<Tab>(() => (TABS.some(([k]) => k === params.get('tab')) ? (params.get('tab') as Tab) : 'browse'))
-  const s = useSheet<Row>(sheet, { q: params.get('q') ?? '', by: params.get('by') ?? '', show: params.get('show') ?? '' }, tab === 'browse')
+  const s = useSheet<Row>(sheet, { q: params.get('q') ?? '', by: params.get('by') ?? '', show: params.get('show') ?? '', open: tab !== 'browse' }, tab === 'browse')
   const [open, setOpen] = useState<Open>(params.get('add') === 'item' && may ? 'new' : params.get('check') ? 'check' : null)
   const rec = useRecord<SavedItem, ItemForm>('/products', s.current?.productId, tab !== 'browse', toForm)
   const [vid, setVid] = useState<string>()
@@ -76,7 +76,7 @@ export default function Inventory() {
   const { print, paper } = usePrint()
   const say = useToast()
   const run = useTry()
-  const here = s.current
+  const here = s.current, gone = here ? !here.active : s.show === 'off'
   const { data: levels } = useLiveApi<{ low: number; out: number; high: number }>('/inventory/levels' + query({ storeId: store }))
   useEffect(() => { if (!rec.dirty && here) setVid(here.id) }, [here?.id]) // eslint-disable-line
   const go = (i: number) => { if (rec.dirty) say('Save or undo the changes first.', true); else s.setAt(i) }
@@ -94,6 +94,7 @@ export default function Inventory() {
   const label = () => run(async () => {
     const rows = await allRows<Row>('/inventory' + query({ show: 'flagged', storeId: store }), 500)
     const list = rows.length ? rows : here ? [here] : []
+    if (!list.length) throw new Error('Select the items first. The box at the top selects this page, and “Select all” under the list every page.')
     setByFlag(rows.length > 0)
     setLabels(list.map((r) => ({ id: r.id, name: r.name, label: r.label, sku: r.sku, barcode: r.barcode, price: r.price, epcs: r.epcs, stock: Math.min(500, Math.max(0, Math.floor(r.onHand / 1000))), n: 1 })))
   })
@@ -119,7 +120,7 @@ export default function Inventory() {
       { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Barcode labels', () => void label()], ['Inventory list', () => void list('stock')], ['Price list', () => void list('price')], ['Items to reorder', () => void list('order')], ['Save the list as a file (CSV)', () => void csv()]] },
       common.flags, common.find, common.sort, common.split,
       may && { text: 'New', icon: <Plus size={19} />, act: () => setOpen('new'), title: 'New item' }, may && { text: 'Clone', icon: <Copy size={18} />, off: !here || rec.dirty, act: () => void clone(), title: 'A new item that starts as a copy of this one' }, may && { text: 'Import', icon: <FileUp size={19} />, act: () => setOpen('import'), title: 'Enter many items at once from a CSV file, with their pictures' },
-      may && { text: here && !here.active ? 'Put back' : 'Del', icon: here && !here.active ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: !here || rec.dirty, act: () => void ticksSaved().then(() => setOpen('del')), title: here && !here.active ? 'Put back the selected items' : 'Delete the selected items' },
+      may && { text: gone ? 'Put back' : 'Del', icon: gone ? <RotateCcw size={19} /> : <Trash2 size={19} />, off: (!here && !s.picked) || rec.dirty, act: () => void ticksSaved().then(() => setOpen('del')), title: gone ? 'Put back the selected items' : 'Delete the selected items' },
       common.top, common.bott, common.help]}>
       {tab === 'browse' ? <Browse s={{ ...s, setAt: go }} off={(r) => !r.active} onOpen={() => here && setTab('detail')} empty={s.find.q ? `Nothing matches “${s.find.q}”.` : s.show ? 'Nothing to show here.' : 'No items yet. Press New to add the first one.'}
         top={levels && <div className="row wrap no-print"><span className="label">Stock level</span><div className="seg levels" role="group" aria-label="Stock level">{([['', 'All items', null, ''], ['low', 'Low', levels.low, 'warn'], ['out', 'Out of stock', levels.out, 'bad'], ['high', 'High', levels.high, 'info']] as const).map(([k, text, n, kind]) => <button key={k} type="button" aria-pressed={s.show === k} onClick={() => s.setShow(k)}>{text}{n !== null && <Tag kind={n ? kind : ''}>{count(n)}</Tag>}</button>)}</div></div>}
@@ -132,10 +133,10 @@ export default function Inventory() {
           <SaveBar dirty={rec.dirty} busy={rec.busy} error={f ? rec.error : ''} onSave={() => void save()} onUndo={rec.undo} /></div>}
 
       {(open === 'new' || (open === 'clone' && copy)) && <NewItem first={open === 'clone' ? copy : undefined} onClose={() => { setOpen(null); s.reload() }} onSaved={(name) => { setTab('browse'); s.setShow(''); s.look({ q: name, by: 'name' }) }} />}
-      {open === 'del' && here && <DeleteRows here={here} path={tab === 'browse' ? '/inventory?sort=name' : null} to="/inventory/active" what={['item', 'items']} name={itemName} cells={(r) => [r.sku, r.kind === 'standard' ? `${qty(r.onHand)} in stock` : '']}
+      {open === 'del' && <DeleteRows here={here} gone={gone} path={tab === 'browse' ? '/inventory?sort=name' : null} to="/inventory/active" what={['item', 'items']} name={itemName} cells={(r) => [r.sku, r.kind === 'standard' ? `${qty(r.onHand)} in stock` : '']}
         left={async (rows) => (await api<{ variantId: string; store: string; onHand: number }[]>('/inventory/left', { body: { ids: rows.map((r) => r.id) } })).map((l) => `${itemName(rows.find((r) => r.id === l.variantId)!)}: ${qty(l.onHand)} in ${l.store}`)}
         about={(gone, one) => (gone ? `${one ? 'It' : 'They'} can be sold again. The stock was taken out when ${one ? 'it was' : 'they were'} deleted, so add it again.` : `${one ? 'It leaves' : 'They leave'} the lists and the tills. What was sold stays on record. To bring ${one ? 'it' : 'them'} back, press Select, then “Show only deleted”, or upload a list with ${one ? 'it' : 'them'} in it.`)}
-        onClose={() => setOpen(null)} onDone={() => { setTab('browse'); changed() }} />}
+        onClose={() => setOpen(null)} onDone={() => { setTab('browse'); s.unmark(); changed() }} />}
       {open === 'reduce' && ctx && <ReduceStock c={ctx} onClose={() => setOpen(null)} />}
       {open === 'stock' && ctx && <AddStock first={{ id: ctx.v.id!, name: ctx.f.name, label: ctx.v.label, sku: ctx.v.sku, barcode: ctx.v.barcode, price: ctx.v.price ?? 0, cost: ctx.v.cost, unit: ctx.f.unit, onHand: here?.id === ctx.v.id ? here!.onHand : 0, trackExpiry: ctx.f.trackExpiry, trackRfid: ctx.f.trackRfid, serialized: ctx.f.serialized, soldByWeight: ctx.f.soldByWeight, reorderQty: 0 }} onClose={() => { setOpen(null); changed() }} />}
       {open === 'check' && <CheckStock onClose={() => setOpen(null)} />}

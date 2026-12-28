@@ -44,6 +44,23 @@ public static class InvoiceEndpoints
         return query;
     }
 
+    /// <summary>The same, for what a person types: names, companies and numbers that begin with it come alone.</summary>
+    public static async Task<IQueryable<Sale>> Found(Db db, Current me, string? q, string? by, string? show, Guid? storeId)
+    {
+        var all = Fitting(db, me, q, by, show, storeId);
+        var words = Common.Words(q);
+        if (words.Length == 0 || by == "account") return all;
+        var start = Common.Start(q!);
+        var byNo = all.Where(s => EF.Functions.Like(s.ReceiptNo, start));
+        var byCompany = all.Where(s => db.Customers.Any(c => c.Id == s.CustomerId && EF.Functions.Like(c.Company, start)));
+        if (by == "no") return await all.Best(byNo);
+        if (by == "company") return await all.Best(byCompany);
+        var second = all;
+        foreach (var word in words.Select(Common.Word)) second = second.Where(s => db.Customers.Any(c => c.Id == s.CustomerId && (EF.Functions.Like(" " + c.Name, word) || EF.Functions.Like(" " + c.Company, word))));
+        var named = all.Where(s => db.Customers.Any(c => c.Id == s.CustomerId && (EF.Functions.Like(c.Name, start) || EF.Functions.Like(c.FirstName, start) || EF.Functions.Like(c.LastName, start) || (by != "name" && (EF.Functions.Like(c.Company, start) || EF.Functions.Like(c.Phone, start))))) || (by != "name" && EF.Functions.Like(s.ReceiptNo, start)));
+        return await all.Best(named, second);
+    }
+
     public static void Map(RouteGroupBuilder api)
     {
         var invoices = api.MapGroup("/invoices");
@@ -51,7 +68,7 @@ public static class InvoiceEndpoints
 
         invoices.MapGet("", async (string? q, string? by, string? show, Guid? storeId, string? sort, bool? desc, int? skip, int? take, Db db, Current me) =>
         {
-            var query = Fitting(db, me, q, by, show, storeId).AsNoTracking();
+            var query = (await Found(db, me, q, by, show, storeId)).AsNoTracking();
             IQueryable<Sale> sorted = sort switch
             {
                 "first" => query.Sort(s => db.Customers.Where(c => c.Id == s.CustomerId).Select(c => c.FirstName).FirstOrDefault(), desc),
