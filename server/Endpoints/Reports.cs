@@ -22,7 +22,7 @@ public static class ReportEndpoints
         ("payments", "Payment methods", "Cash, card, wallet, credit and points.", Perm.Reports),
         ("log", "Itemized sales log", "Every line of every sale, with who sold it and how it was paid.", Perm.Reports),
         ("totals", "POS totals", "What each shift took: cash, every card, tax, money in and out.", Perm.Reports),
-        ("staff", "Staff hours and commissions", "Hours worked, sales and commission for each person.", Perm.Reports),
+        ("staff", "Staff sales and commissions", "Sales and commission for each person.", Perm.Reports),
         ("hours", "Sales by hour", "When the shop is busy.", Perm.Reports),
         ("tax", "Sales tax", "Taxable sales and tax for each rate.", Perm.Reports),
         ("shifts", "Cash drawer", "Expected and counted cash for each shift.", Perm.Reports),
@@ -204,14 +204,10 @@ public static class ReportEndpoints
             }
             case "staff":
             {
-                var stores = await db.Stores.AsNoTracking().ToDictionaryAsync(s => s.Id);
-                var start = from.AddDays(-1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc); var end = to.AddDays(2).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-                var worked = (await db.TimeEntries.AsNoTracking().Where(t => t.InAt >= start && (t.InAt < end) && t.OutAt != null && (store == null || t.StoreId == store)).ToListAsync())
-                    .Where(t => stores[t.StoreId].DateAt(t.InAt) is var d && d >= from && d <= to).GroupBy(t => t.UserId).ToDictionary(g => g.Key, g => (long)Math.Round(g.Sum(t => (t.OutAt!.Value - t.InAt).TotalHours) * 1000));
                 var earned = await (from l in db.SaleLines.AsNoTracking() join s in sales on l.SaleId equals s.Id group l by s.UserId into g select new { g.Key, Sold = g.Sum(l => l.Total - l.Tax), Commission = g.Sum(l => l.Commission) }).ToDictionaryAsync(x => x.Key);
                 foreach (var u in await db.Users.AsNoTracking().OrderBy(u => u.FullName).ToListAsync())
-                    if (worked.ContainsKey(u.Id) || earned.ContainsKey(u.Id)) rows.Add([u.FullName, u.StaffCode, worked.GetValueOrDefault(u.Id), earned.GetValueOrDefault(u.Id)?.Sold ?? 0, earned.GetValueOrDefault(u.Id)?.Commission ?? 0]);
-                return new(title, "Hours come from Clock in and out. Commission is set for each item, and returns take it back.", [new("Name", "text"), new("Staff code", "text"), new("Hours", "qty", true), new("Net sales", "money", true), new("Commission", "money", true)], rows);
+                    if (earned.TryGetValue(u.Id, out var x)) rows.Add([u.FullName, u.StaffCode, x.Sold, x.Commission]);
+                return new(title, "Commission is set for each item, and returns take it back.", [new("Name", "text"), new("Staff code", "text"), new("Net sales", "money", true), new("Commission", "money", true)], rows);
             }
             case "hours":
             {

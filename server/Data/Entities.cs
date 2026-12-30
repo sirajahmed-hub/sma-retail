@@ -120,6 +120,7 @@ public class Approval : Entity
     public bool Used { get; set; }
 }
 
+/// <summary>When someone came and went. No page shows or fills this any more; the table stays for what a shop has already recorded.</summary>
 public class TimeEntry : Entity
 {
     public Guid UserId { get; set; }

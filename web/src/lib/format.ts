@@ -64,9 +64,4 @@ export const flagText: Record<string, string> = {
   staff: 'The cashier on the sale does not match', time: "The till's clock was wrong",
 }
 export const flagShort: Record<string, string> = { price: 'Price', discount: 'Discount', totals: 'Total', tax: 'Tax', stock: 'Stock', expired: 'Expired', rfid: 'RFID', untagged: 'No tag', serial: 'No serial number', credit: 'Credit', points: 'Points', staff: 'Cashier', time: 'Clock' }
-/** Every word typed must be somewhere in the text. A comma separates words too, because items are shown as "Bath soap, Rose". */
-export const matches = (typed: string, ...text: (string | null | undefined)[]) => {
-  const all = text.join(' ').toLowerCase()
-  return typed.toLowerCase().split(/[\s,]+/).every((w) => all.includes(w))
-}
 export const plural = (n: number, one: string, many = one + 's') => `${count(n)} ${n === 1 ? one : many}`

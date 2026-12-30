@@ -3,6 +3,19 @@ import { cleanEpc } from './epc'
 
 /** One piece being entered. An empty EPC means the system gives it one. */
 export type PieceRow = { epc: string; serial: string }
+
+type Near = { epc: string; variantId: string | null; sku: string | null; name: string | null; label: string }
+/** The items whose tags were read, the one with the most tags first. A tag that belongs to nothing here is left out. */
+export function itemsNear(tags: Near[]) {
+  const items = new Map<string, { id: string; name: string; label: string; sku: string; epcs: string[] }>()
+  for (const t of tags) {
+    if (!t.variantId) continue
+    const have = items.get(t.variantId)
+    if (have) have.epcs.push(t.epc)
+    else items.set(t.variantId, { id: t.variantId, name: t.name ?? '', label: t.label, sku: t.sku ?? '', epcs: [t.epc] })
+  }
+  return [...items.values()].sort((a, b) => b.epcs.length - a.epcs.length || a.name.localeCompare(b.name))
+}
 export const blank: PieceRow = { epc: '', serial: '' }
 /** The server gives EPCs to this many pieces at a time. */
 export const MOST = 2000

@@ -184,7 +184,7 @@ function Adjust({ level, onClose, onChanged }: { level: Level; onClose: () => vo
 
 /** What one antenna is for. `till` is the name of its till. */
 export type Job = { number: number; purpose: string; tillId: string | null; till?: string | null; power: number }
-type Reader = { id: string; name: string; storeId: string; purpose: string; tillId: string | null; active: boolean; lastSeenAt: string | null; address: string; antennas: string; power: number; siren: number; beep: number | null; model: string; jobs: Job[]; state: { kind: 'connecting' | 'on' | 'problem'; text: string; missing?: number[] | null; plugged?: number[] | null } | null }
+export type Reader = { id: string; name: string; storeId: string; purpose: string; tillId: string | null; active: boolean; lastSeenAt: string | null; address: string; antennas: string; power: number; siren: number; beep: number | null; model: string; jobs: Job[]; state: { kind: 'connecting' | 'on' | 'problem'; text: string; missing?: number[] | null; plugged?: number[] | null } | null }
 /** The places in the shop where a reader can be asked for tags: one for a reader that does one thing, or one for each antenna. The gate and the trolleys are left out. */
 export function placesToRead(readers: Pick<Reader, 'id' | 'name' | 'address' | 'jobs' | 'model'>[]) {
   return readers.flatMap((r) => {
@@ -814,7 +814,7 @@ function LinkDialog({ add, first, at, onClose }: { add: boolean; first?: Item; a
   )
 }
 
-type Looked = { epc: string; known: boolean; variantId: string | null; sku: string | null; name: string | null; label: string; barcode: string | null; status: string | null; flag: number | null; expires: string | null; receipt: string | null }
+export type Looked = { epc: string; known: boolean; variantId: string | null; sku: string | null; name: string | null; label: string; barcode: string | null; status: string | null; flag: number | null; expires: string | null; receipt: string | null }
 /** Reads tags and says what each one is. Nothing is changed. */
 function CheckTags({ onClose }: { onClose: () => void }) {
   const [storeId, setStoreId] = useOneStore()

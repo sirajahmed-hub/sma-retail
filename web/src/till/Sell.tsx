@@ -189,10 +189,10 @@ export function Sell() {
   // The braces matter: newer browsers return something from scrollIntoView, and React would try to run it as a clean-up.
   useEffect(() => { document.querySelector('.bill [aria-selected=true]')?.scrollIntoView({ block: 'nearest' }) }, [chosen?.id, newest])
 
-  // Nobody at the till for a while: log out. The cart stays.
+  // Nobody at the till for half an hour: log out. The cart stays. Shorter would send a cashier out between two customers.
   useEffect(() => {
     let t: ReturnType<typeof setTimeout>
-    const reset = () => { clearTimeout(t); t = setTimeout(() => till.lock(), 5 * 60_000) }
+    const reset = () => { clearTimeout(t); t = setTimeout(() => till.lock(), 30 * 60_000) }
     reset()
     const events = ['pointerdown', 'keydown'] as const
     events.forEach((e) => window.addEventListener(e, reset, true))

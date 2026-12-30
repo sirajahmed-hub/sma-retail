@@ -208,7 +208,6 @@ public static class AdminEndpoints
             var rows = await people.OrderBy(u => u.FullName).ThenBy(u => u.Id).Page(page, size, 200).Select(u => new
             {
                 u.Id, u.UserName, u.FullName, u.Phone, u.StaffCode, u.RoleId, Role = u.Role!.Name, u.StoreId, u.Active, u.TotpEnabled, HasPin = u.PinHash != null, HasPassword = u.PasswordHash != "", u.LastSignInAt, u.LockedUntil,
-                ClockedIn = db.TimeEntries.Any(t => t.UserId == u.Id && t.OutAt == null),
             }).ToListAsync();
             return new { Total = await people.CountAsync(), Rows = rows, Cashiers = await settings.Cashiers(), Most = await settings.Number("staff.cashiers") };
         }).Needs(Perm.Staff);
@@ -300,17 +299,6 @@ public static class AdminEndpoints
             var after = r.PermissionSet();
             await audit.Write("role.changed", r.Name, $"Added: {string.Join(' ', after.Except(before))}. Removed: {string.Join(' ', before.Except(after))}. Two-step: {(r.RequireTwoFactor ? "yes" : "no")}");
             return Results.NoContent();
-        }).Needs(Perm.Staff);
-
-        admin.MapGet("/hours", async (DateOnly from, DateOnly to, Db db, Current me) =>
-        {
-            var start = from.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddHours(-14);
-            var end = to.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc).AddHours(14);
-            var store = me.User!.StoreId;
-            var stores = await db.Stores.ToDictionaryAsync(s => s.Id);
-            var rows = await db.TimeEntries.AsNoTracking().Where(t => t.InAt >= start && t.InAt < end && (store == null || t.StoreId == store)).OrderByDescending(t => t.InAt)
-                .Select(t => new { t.Id, t.UserId, t.StoreId, t.InAt, t.OutAt, Name = db.Users.Where(u => u.Id == t.UserId).Select(u => u.FullName).FirstOrDefault() }).ToListAsync();
-            return rows.Where(r => stores[r.StoreId].DateAt(r.InAt) is var d && d >= from && d <= to);
         }).Needs(Perm.Staff);
     }
 

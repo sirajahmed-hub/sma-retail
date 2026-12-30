@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowLeftRight, ChevronRight, Clock, KeyRound, Monitor, Store as StoreIcon } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ChevronRight, KeyRound, Monitor, Store as StoreIcon } from 'lucide-react'
 import { api, ApiError, messageOf } from '../lib/api'
 import { Door as Frame } from '../lib/door'
 import { useNewVersion } from '../lib/offline'
-import { Btn, Field, Notice, useToast } from '../lib/ui'
+import { Btn, Field, Notice } from '../lib/ui'
 import { till, useTill, type TillChoice } from './engine'
 import { Sell } from './Sell'
 
@@ -107,7 +107,6 @@ function Enrol({ chosen, onBack }: { chosen?: TillChoice | null; onBack?: () => 
 
 function SignIn({ onChange }: { onChange: () => void }) {
   const s = useTill()
-  const say = useToast()
   const [code, setCode] = useState('')
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
@@ -118,10 +117,6 @@ function SignIn({ onChange }: { onChange: () => void }) {
     setError('')
     if (!ready) return
     try { await till.signIn(code, pin) } catch (e) { setError(messageOf(e) + (several && e instanceof ApiError && e.code === 'till.otherstore' ? ' Press “Change till” to open it.' : '')); setPin(''); pinBox.current?.focus() }
-  }
-  const clock = async () => {
-    setError('')
-    try { const r = await api<{ fullName: string; in: boolean }>('/till/clock', { body: { staffCode: code, pin } }); say(`${r.fullName} is clocked ${r.in ? 'in' : 'out'}`); setCode(''); setPin('') } catch (e) { setError(messageOf(e)); setPin('') }
   }
   return (
     <Door title="Sign in to sell">
@@ -135,7 +130,7 @@ function SignIn({ onChange }: { onChange: () => void }) {
         </div>
         {error && <Notice kind="bad">{error}</Notice>}
         <Btn look="primary" size="big" block type="submit" disabled={!ready} onClick={go}>Sign in</Btn>
-        <div className="row between"><Btn look="quiet" size="small" icon={<Clock size={16} />} disabled={!ready || !s.online} onClick={clock}>Clock in or out</Btn>{several && <Btn look="quiet" size="small" icon={<ArrowLeftRight size={16} />} onClick={onChange}>Change till</Btn>}</div>
+        {several && <div className="row"><Btn look="quiet" size="small" icon={<ArrowLeftRight size={16} />} onClick={onChange}>Change till</Btn></div>}
       </form>
     </Door>
   )

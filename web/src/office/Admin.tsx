@@ -4,18 +4,18 @@ import { GivePassword, GivePin, usesOffice, usesTill } from '../lib/account'
 import { Go, NavLink, useNavigate, useSearchParams } from '../lib/nav'
 import { KeyRound, LockKeyhole, Plus, ShieldCheck, Smartphone } from 'lucide-react'
 import { api, query, useApi } from '../lib/api'
-import { ago, count, dateTime, day, percent, plural, time } from '../lib/format'
+import { ago, count, dateTime, day, percent, plural } from '../lib/format'
 import { tillAddresses } from '../lib/till-address'
 import { Btn, Check, Confirm, Field, FormModal, Modal, Notice, PAGE, Pager, PercentBox, SearchBox, Table, Tag, useToast, useTry } from '../lib/ui'
 import { actionName } from './actions'
 import { AntennaAdmin } from './Stock'
-import { StoreField, useRange, useSession, ZoneField } from './session'
+import { StoreField, useSession, ZoneField } from './session'
 
 /** What this person may see here: address, name and screen. */
 function useTabs() {
   const { can } = useSession()
   const tabs: [string, string, boolean, ReactNode][] = [
-    ['staff', 'Staff', can('staff'), <Staff />], ['roles', 'Roles', can('staff'), <Roles />], ['hours', 'Hours worked', can('staff'), <Hours />], ['stores', 'Stores', can('settings'), <Stores />], ['tills', 'Tills', can('settings'), <Tills />], ['antennas', 'RFID readers', can('settings'), <AntennaAdmin />],
+    ['staff', 'Staff', can('staff'), <Staff />], ['roles', 'Roles', can('staff'), <Roles />], ['stores', 'Stores', can('settings'), <Stores />], ['tills', 'Tills', can('settings'), <Tills />], ['antennas', 'RFID readers', can('settings'), <AntennaAdmin />],
     ['tax', 'Sales tax', can('settings'), <Taxes />], ['settings', 'Settings', can('settings'), <Settings />], ['audit', 'Audit log', can('audit'), <AuditLog />], ['backups', 'Backups', can('backup'), <Backups />]]
   return tabs.filter((t) => t[2])
 }
@@ -37,7 +37,7 @@ export default function Admin({ children }: { children: ReactNode }) {
 
 // ---------- staff ----------
 
-type User = { id: string; userName: string; fullName: string; phone: string; staffCode: string; roleId: string; role: string; storeId: string | null; active: boolean; totpEnabled: boolean; hasPin: boolean; lastSignInAt: string | null; lockedUntil: string | null; clockedIn: boolean }
+type User = { id: string; userName: string; fullName: string; phone: string; staffCode: string; roleId: string; role: string; storeId: string | null; active: boolean; totpEnabled: boolean; hasPin: boolean; lastSignInAt: string | null; lockedUntil: string | null }
 type Role = { id: string; name: string; permissions: string[]; requireTwoFactor: boolean; builtIn: boolean; people: number }
 type RoleData = { permissions: { key: string; label: string; group: string }[]; roles: Role[] }
 
@@ -68,7 +68,7 @@ function Staff() {
         {data && <span className="row wrap"><span><b className="num">{count(data.cashiers)}</b> of <b className="num">{count(data.most)}</b> cashiers</span>{can('settings') && !me.storeId && <Btn size="small" onClick={() => setLimit(String(data.most))}>Change the limit</Btn>}</span>}</div>
       <section className="card staff-list"><Table rows={data?.rows} loading={loading} error={error} rowKey={(u) => u.id} onRow={setOpen} off={(u) => !u.active} empty="No staff yet." cols={[
         { head: 'Name', cell: (u) => <><span className="strong">{u.fullName}</span><div className="sub">{[u.userName, u.phone].filter(Boolean).join(', ')}</div></> }, { head: 'Role', cell: (u) => <>{u.role}{stores.length > 1 && <div className="sub">{stores.find((s) => s.id === u.storeId)?.name ?? 'All stores'}</div>}</> }, { head: 'Staff no.', cell: (u) => u.staffCode }, { head: 'Last sign-in', cell: (u) => ago(u.lastSignInAt) },
-        { head: '', cell: (u) => <span className="row wrap" style={{ gap: 5 }}>{!u.active && <Tag>Off</Tag>}{locked(u) && <Tag kind="bad" icon={<LockKeyhole />}>Locked</Tag>}{u.clockedIn && <Tag kind="good">Clocked in</Tag>}{u.totpEnabled && <Tag icon={<ShieldCheck />}>Two-step</Tag>}{!u.hasPin && u.active && usesTill(perms(u.roleId)) && <Tag kind="warn">No till PIN</Tag>}</span> },
+        { head: '', cell: (u) => <span className="row wrap" style={{ gap: 5 }}>{!u.active && <Tag>Off</Tag>}{locked(u) && <Tag kind="bad" icon={<LockKeyhole />}>Locked</Tag>}{u.totpEnabled && <Tag icon={<ShieldCheck />}>Two-step</Tag>}{!u.hasPin && u.active && usesTill(perms(u.roleId)) && <Tag kind="warn">No till PIN</Tag>}</span> },
         { head: '', cell: (u) => u.active && (u.id === me.id ? <Btn size="small" onClick={() => go('/account')}>Change password</Btn> : usesOffice(perms(u.roleId)) ? <Btn size="small" onClick={() => setFresh({ user: u, what: 'password' })}>Change password</Btn> : <Btn size="small" onClick={() => setFresh({ user: u, what: 'pin' })}>{u.hasPin ? 'Change PIN' : 'Set a PIN'}</Btn>) }]} />
         {data && <Pager page={page} total={data.total} what={['person', 'people']} onPage={setPage} />}</section>
       {limit !== null && <FormModal title="Most cashiers" width={420} onClose={() => setLimit(null)} disabled={!(Number(limit) >= 1 && Number(limit) <= 99999)} save={async () => { await api('/admin/settings', { method: 'PUT', body: { 'staff.cashiers': String(Number(limit)) } }); reload() }}>
@@ -144,24 +144,6 @@ function Roles() {
         <Field label="Name"><input autoFocus={!edit.id} data-first={edit.id ? undefined : ""} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
         {groups.map((g) => <fieldset key={g} style={{ border: 0, padding: 0, margin: 0 }}><legend className="strong" style={{ padding: 0, marginBottom: 4 }}>{g}</legend><div className="grid2" style={{ gap: '2px 14px' }}>{data.permissions.filter((p) => p.group === g).map((p) => <Check key={p.key} disabled={!can(p.key)} checked={!!edit.permissions?.includes(p.key)} onChange={(on) => setEdit({ ...edit, permissions: on ? [...edit.permissions!, p.key] : edit.permissions!.filter((x) => x !== p.key) })}>{p.label}</Check>)}</div></fieldset>)}
         <Check checked={!!edit.requireTwoFactor} onChange={(requireTwoFactor) => setEdit({ ...edit, requireTwoFactor })}><b>Require two-step sign-in</b><br /><span className="small muted">They must use a phone code as well as a password to open the office.</span></Check></FormModal>}
-    </>
-  )
-}
-
-function Hours() {
-  const { stores } = useSession()
-  const [range, picker] = useRange('week')
-  const { data, loading, error } = useApi<{ id: string; userId: string; storeId: string; inAt: string; outAt: string | null; name: string }[]>('/admin/hours' + query({ ...range }))
-  const zone = (id: string) => stores.find((s) => s.id === id)?.timeZone
-  const span = (a: string, b: string | null) => (b ? (new Date(b).getTime() - new Date(a).getTime()) / 36e5 : 0)
-  const people = [...new Map((data ?? []).map((r) => [r.userId, r.name]))].map(([id, name]) => ({ id, name, hours: data!.filter((r) => r.userId === id).reduce((s, r) => s + span(r.inAt, r.outAt), 0), days: data!.filter((r) => r.userId === id).length }))
-  const h = (n: number) => `${Math.floor(n)} h ${String(Math.round((n % 1) * 60) % 60).padStart(2, '0')} min`
-  return (
-    <>
-      <div className="page-head"><div><h1>Hours worked</h1><p>People clock in and out at the till with their staff number and PIN.</p></div></div>
-      <div className="filters">{picker}</div>
-      <section className="card"><Table what={['person', 'people']} about={query({ ...range })} rows={data && people} loading={loading} error={error} rowKey={(p) => p.id} empty="Nobody clocked in during these dates." cols={[{ head: 'Name', cell: (p) => <b>{p.name}</b> }, { head: 'Times', n: true, cell: (p) => p.days }, { head: 'Hours', n: true, cell: (p) => h(p.hours) }]} /></section>
-      {!!data?.length && <section className="card"><Table about={query({ ...range })} rows={data} rowKey={(r) => r.id} empty="" cols={[{ head: 'Name', cell: (r) => r.name }, { head: 'Day', cell: (r) => new Date(r.inAt).toLocaleDateString('en-GB', { timeZone: zone(r.storeId), weekday: 'short', day: 'numeric', month: 'short' }) }, { head: 'In', cell: (r) => time(r.inAt, zone(r.storeId)) }, { head: 'Out', cell: (r) => (r.outAt ? time(r.outAt, zone(r.storeId)) : <Tag kind="good">Still in</Tag>) }, { head: 'Hours', n: true, cell: (r) => (r.outAt ? h(span(r.inAt, r.outAt)) : '') }]} /></section>}
     </>
   )
 }

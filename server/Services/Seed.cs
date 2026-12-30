@@ -23,6 +23,9 @@ public static class Seed
     }
 
     /// <summary>A made-up shop to try things in. Passwords are random and written only to a file in the data folder.</summary>
+    /// <summary>When the set-up codes of a demo stop working: never, in practice. A code still works only once, and the ones made in Admin keep their 15 minutes.</summary>
+    public static readonly DateTime NoLimit = new(2999, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
     public static async Task<string> Demo(IServiceProvider sp, string dataDir)
     {
         var db = sp.GetRequiredService<Db>();
@@ -173,11 +176,11 @@ public static class Seed
         // ---------- tills ----------
         var tills = new List<Till>();
         foreach (var (st, n) in new[] { (lhr, 1), (lhr, 2), (isb, 1) }) { var t = new Till { StoreId = st.Id, Number = n, Name = $"{st.Code} till {n}" }; tills.Add(t); db.Tills.Add(t); }
-        logins.AppendLine("\r\nTill set-up codes (open /till in a browser and type one; they work once, for 24 hours)");
+        logins.AppendLine("\r\nTill set-up codes (open /till in a browser and type one; each works once, with no time limit)");
         foreach (var t in tills)
         {
             var code = Secrets.NewCode(8);
-            t.EnrolCodeHash = Secrets.HashToken(code); t.EnrolCodeExpires = now.AddHours(24);
+            t.EnrolCodeHash = Secrets.HashToken(code); t.EnrolCodeExpires = NoLimit;
             logins.AppendLine($"{t.Name,-14}{code[..4]}-{code[4..]}");
         }
         await db.SaveChangesAsync();
@@ -232,7 +235,6 @@ public static class Seed
                     await sales.CloseShift(new(shiftId, cashier.Id, At(21.8), Math.Max(0, await sales.ExpectedCash(shift) + off), off == 0 ? null : "Counted twice"), till);
                 }
                 else await sales.CloseShift(new(shiftId, cashier.Id, now, await sales.ExpectedCash(await db.Shifts.FirstAsync(s => s.Id == shiftId)), null), till);
-                db.TimeEntries.Add(new TimeEntry { UserId = cashier.Id, StoreId = st.Id, InAt = At(8.8), OutAt = day > 0 ? At(22) : now });
             }
         }
         await db.SaveChangesAsync();

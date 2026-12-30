@@ -58,7 +58,7 @@ On the shop's own computer, double-click **Start SMA Retail.cmd** instead. It st
 
 Open <http://localhost:5280>. The first start takes about a minute, because it makes four weeks of sales for two stores.
 
-The sign-ins are in `server/shop-data/demo-logins.txt`. They are random and different each time a demo is made. The till is at <http://localhost:5280/till> and asks for a set-up code from the same file. Each code works once.
+The sign-ins are in `server/shop-data/demo-logins.txt`. They are random and different each time a demo is made. The till is at <http://localhost:5280/till> and asks for a set-up code from the same file. Each code works once and has no time limit. After that the till stays set up in that browser. A code made in **Admin**, **Tills** works for 15 minutes.
 
 To start again, stop the server, delete `server/shop-data`, and delete the database `SmaRetail` in SQL Server Management Studio. Or start it with another database: `dotnet run -- --Database SmaRetailDemo2 --demo`.
 
@@ -140,7 +140,7 @@ It needs Microsoft Edge or Chrome, and keeps its own sign-in, apart from the bro
 
 Everyone can change their own name, phone, PIN and password.
 
-- **At the till:** press your name at the top right, then **Change PIN** or **Change password**. **Log out**, beside it, is also the F12 key. If a shift is open or a sale is not finished, it tells you first. An unfinished sale stays on the till. After five minutes with nobody there, the till logs out by itself.
+- **At the till:** press your name at the top right, then **Change PIN** or **Change password**. **Log out**, beside it, is also the F12 key. If a shift is open or a sale is not finished, it tells you first. An unfinished sale stays on the till. After 30 minutes without a key, a click or a scan, the till logs out by itself. A cashier who leaves the till sooner presses F12.
 - **In the office:** press **Change password** at the bottom left, or your name above it.
 
 Changing a PIN or password needs the old one and a connection. Your user name, staff number, role and store are changed by whoever manages staff, in Admin, Staff. There an admin also sets how many cashiers there can be, up to 99,999.
@@ -219,7 +219,7 @@ The till shows no display of items. Type a name and press Enter, or press F2, fo
 
 A scan never lands in a box for an amount, and never presses a button.
 
-**Find Client** (F5, then F2) lists every client with all columns, and shows everything about the marked one beside the list. F5 to F9 choose what to search in: Name, Company, Cust No., Phone or Email. F10 is Edit, F2 History, F3 New.
+**Find Client** (F5, then F2) lists every client with all columns, and shows everything about the marked one beside the list. One box searches the name, company, customer number, phone and email together. Click a heading to sort by it. F10 is Edit, F2 History, F3 New.
 
 **Item detail** shows the EPC of the piece on the line. When no tag was read, that is the next EPC in stock, which the sale then takes. The bin beside an EPC takes exactly that piece off the sale, and the quantity goes down by one.
 
@@ -235,7 +235,7 @@ The **SKU** box at the till takes every code: SKU, barcode (Code 39, Code 128, E
 
 ## Checking stock
 
-Open Inventory and press **Check stock**. Scan or type a SKU, a barcode or an EPC. The window shows how many pieces were added, how many were sold, and how many are left, in each store. It stays ready for the next scan. Part of a code or a name works too.
+Open Inventory and press **Check stock**. Scan or type a SKU, a barcode or an EPC. The window shows how many pieces were added, how many were sold, and how many are left, in each store. It stays ready for the next scan. Part of a code or a name works too. With an RFID reader in the store, hold a piece near it and press **Start**: its item shows, and whether that one piece is in stock or sold. If tags of several items are near, the window lists them and you press the one you mean. Without a store chosen at the top, it uses the reader of the first store that has one.
 
 - **Sold** leaves out what was returned and sales that were voided.
 - **Taken out** is everything else that left: damage, counts, and what was sent to another store.

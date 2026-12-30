@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { epcsIn, MOST, nextNumber, piecesBody, piecesIn, piecesMissing, tagsMissing, toName } from '../src/lib/pieces'
+import { epcsIn, itemsNear, MOST, nextNumber, piecesBody, piecesIn, piecesMissing, tagsMissing, toName } from '../src/lib/pieces'
+
+describe('the items near the reader', () => {
+  const tag = (epc: string, variantId: string | null, name = '') => ({ epc, variantId, sku: variantId && variantId.toUpperCase(), name: name || null, label: '' })
+  it('puts the tags of one item together, the most tags first', () => {
+    const near = itemsNear([tag('E1', 'a', 'Tea'), tag('E2', 'b', 'Jam'), tag('E3', 'b', 'Jam'), tag('E4', 'c', 'Honey')])
+    expect(near.map((x) => [x.name, x.sku, x.epcs])).toEqual([['Jam', 'B', ['E2', 'E3']], ['Honey', 'C', ['E4']], ['Tea', 'A', ['E1']]])
+  })
+  it('leaves out a tag that belongs to no item', () => {
+    expect(itemsNear([tag('E1', null)])).toEqual([])
+    expect(itemsNear([tag('E1', null), tag('E2', 'a', 'Tea')]).map((x) => x.id)).toEqual(['a'])
+    expect(itemsNear([])).toEqual([])
+  })
+})
 
 describe('entering many pieces at once', () => {
   it('counts pieces only for whole quantities of things that are not weighed', () => {

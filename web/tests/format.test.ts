@@ -1,11 +1,5 @@
 import { expect, it } from 'vitest'
-import { matches, pageNumbers } from '../src/lib/format'
-
-it('finds an item by any words of its name as shown', () => {
-  const soap = ['Bath soap', 'Rose', 'SOA-ROS', null] as const
-  for (const typed of ['', 'soap', 'soap, rose', 'Bath soap, Rose', 'rose soa', ' rose , ']) expect(matches(typed, ...soap), typed).toBe(true)
-  for (const typed of ['soap lemon', 'rosey']) expect(matches(typed, ...soap), typed).toBe(false)
-})
+import { pageNumbers } from '../src/lib/format'
 
 it('shows the first, the last and the near pages of a long list', () => {
   const shown = (page: number, pages: number) => pageNumbers(page, pages).map((p) => (p === null ? '…' : p + 1)).join(' ')

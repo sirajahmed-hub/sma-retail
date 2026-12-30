@@ -254,18 +254,6 @@ public static class TillEndpoints
         till.MapPost("/customers", async (ClientBody b, ClientService clients) => ClientService.ForTill(await clients.Add(b with { Picture = null, Notes = null }))).TillStaff();
         till.MapPut("/customers/{id:guid}", async (Guid id, ClientBody b, ClientService clients) => ClientService.ForTill(await clients.Change(id, b with { Picture = null, Notes = null }))).TillStaff();
 
-        till.MapPost("/clock", async (TillSignInBody b, Db db, Current me, SignInService signIn, TimeProvider clock) =>
-        {
-            var u = await ByPin(db, me, signIn, b.StaffCode, b.Pin, "Clock");
-            u.FailedCount = 0;
-            var now = clock.GetUtcNow().UtcDateTime;
-            var open = await db.TimeEntries.FirstOrDefaultAsync(t => t.UserId == u.Id && t.OutAt == null);
-            if (open is null) db.TimeEntries.Add(new TimeEntry { UserId = u.Id, StoreId = me.Till!.StoreId, InAt = now });
-            else open.OutAt = now;
-            await db.SaveChangesAsync();
-            return new { u.FullName, In = open is null, At = now };
-        }).TillDevice().RequireRateLimiting("signin").WithMetadata(new OwnTransaction());
-
         till.MapPost("/claim", (EpcsBody b, Current me, RfidService rfid) => rfid.Claim(b.Epcs, me.Till!)).TillStaff();
         till.MapPost("/release", async (EpcsBody b, Current me, RfidService rfid) => { await rfid.Release(b.Epcs, me.Till!); return Results.NoContent(); }).TillDevice();
 

@@ -3,7 +3,7 @@ import { Trash2, UserRoundPlus } from 'lucide-react'
 import { api, messageOf, query } from '../lib/api'
 import { ClientEntry, LEVELS, type Client } from '../lib/client'
 import { best } from '../lib/look'
-import { count, dateTime, day, matches, money, percent, qty as showQty, rs } from '../lib/format'
+import { count, dateTime, day, money, percent, qty as showQty, rs } from '../lib/format'
 import { Grid, gridKey, unmarked, type GridCol } from '../lib/grid'
 import { Btn, Check, Empty, Field, FormModal, Modal, Notice, QtyBox, Table, Tag, useToast, useTry } from '../lib/ui'
 import { Say } from './FindItem'
@@ -11,26 +11,25 @@ import { addressOf, till, useTill, type ClientDetails, type Good, type Person, t
 
 // The Clients key of the till: find, new, edit, ship to and history, and the log of goods customers asked for.
 
-export type ClientWay = 'name' | 'company' | 'number' | 'phone' | 'email'
-const ways: [ClientWay, string, string, string][] = [['name', 'F5', 'Name', 'a name'], ['company', 'F6', 'Company', 'a company'], ['number', 'F7', 'Cust No.', 'a customer number'], ['phone', 'F8', 'Phone', 'a phone number'], ['email', 'F9', 'Email', 'an email address']]
+/** The columns that the list can be sorted by, with a click on their heading. */
+export type ClientOrder = 'name' | 'company' | 'number' | 'phone' | 'email'
 const up = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare
 const bare = (phone = '') => phone.replace(/[\s()+-]/g, '')
 const custNo = (c: Person) => c.accountNo || String(c.number)
-const sortBy: Record<ClientWay, (c: Person) => string> = { name: (c) => c.name, company: (c) => c.company ?? '', number: custNo, phone: (c) => c.phone || c.mobile || '', email: (c) => c.email ?? '' }
+const sortBy: Record<ClientOrder, (c: Person) => string> = { name: (c) => c.name, company: (c) => c.company ?? '', number: custNo, phone: (c) => c.phone || c.mobile || '', email: (c) => c.email ?? '' }
 
-/** The clients that fit, in the order of what is searched in. Who has nothing there comes last. */
-export function findClients(all: Person[], way: ClientWay, text: string): Person[] {
-  const t = text.trim(), digits = /^\+?[\d\s()-]{4,}$/.test(t) ? bare(t) : '', by = sortBy[way]
-  const phone = (c: Person) => matches(t, c.phone, c.mobile) || (digits !== '' && (bare(c.phone).includes(digits) || bare(c.mobile).includes(digits)))
-  const fits: Record<ClientWay, (c: Person) => boolean> = {
-    // Name is where the window starts, so it also takes a company, a phone number or a customer number.
-    name: (c) => matches(t, c.name, c.company, custNo(c)) || phone(c), company: (c) => matches(t, c.company), number: (c) => matches(t, custNo(c), String(c.number)), phone, email: (c) => matches(t, c.email),
-  }
-  const found = all.filter((c) => !t || fits[way](c))
-  // What begins with the typed letters comes alone: a first name, a last name, a company or a number. When nothing does, everything that fits is shown.
-  const starts: Record<ClientWay, (c: Person) => (string | undefined)[]> = { name: (c) => [c.name, ...c.name.split(/\s+/), c.company, custNo(c), c.phone, c.mobile], company: (c) => [c.company], number: (c) => [custNo(c), String(c.number)], phone: (c) => [c.phone, c.mobile], email: (c) => [c.email] }
-  const first = t ? found.filter((c) => starts[way](c).some((x) => x?.toLowerCase().startsWith(t.toLowerCase()))) : []
-  return (first.length ? first : found).sort((a, b) => Number(!by(a)) - Number(!by(b)) || up(by(a), by(b)) || up(a.name, b.name))
+/**
+ * The clients that fit. One box looks in all of it: name, company, customer number, phone, mobile and email.
+ * What begins with the typed letters comes alone: a first name, a last name, a company, a number or an email address. A phone number is found however it is written.
+ */
+export function findClients(all: Person[], text: string, order: ClientOrder = 'name'): Person[] {
+  const by = sortBy[order], t = text.trim()
+  const every = (c: Person) => [c.name, c.company, custNo(c), String(c.number), c.phone, c.mobile, bare(c.phone), bare(c.mobile), c.email]
+  const look = (typed: string) => best(all, typed, (c) => [...c.name.split(/\s+/), ...every(c)], [(c) => [c.name, c.company]], every)
+  const found = look(t), again = !found.length && /^\+?[\d\s()-]{4,}$/.test(t) ? look(bare(t)) : found
+  // "ha" shows Hamza before Ali Haider.
+  const later = (c: Person) => Number(!!t && !by(c).toLowerCase().startsWith(t.toLowerCase()))
+  return [...again].sort((a, b) => Number(!by(a)) - Number(!by(b)) || later(a) - later(b) || up(by(a), by(b)) || up(a.name, b.name))
 }
 
 type Full = ClientDetails & { creditLeft: number }
@@ -72,12 +71,12 @@ function ClientFacts({ c, full, note }: { c: Person; full?: Full; note?: string 
 }
 
 /**
- * The FIND CLIENT window of Retail Plus: Search at the top with the keys that choose what to search in, and under it every column of the client list.
- * That column moves to the front, gets the tint and sorts the list. Finding works without a connection, on what this till has saved.
+ * The FIND CLIENT window of Retail Plus: one box at the top that searches everything, and under it every column of the client list.
+ * A click on a heading sorts by it. Finding works without a connection, on what this till has saved.
  */
 export function FindCustomer({ onClose, onNew }: { onClose: () => void; onNew: () => void }) {
   const { catalog, online, user } = useTill()
-  const [way, setWay] = useState<ClientWay>('name')
+  const [order, setOrder] = useState<ClientOrder>('name')
   const [text, setText] = useState('')
   const [at, setAt] = useState(unmarked()) // nobody is chosen until someone chooses
   const [help, setHelp] = useState(false)
@@ -85,7 +84,7 @@ export function FindCustomer({ onClose, onNew }: { onClose: () => void; onNew: (
   const [opened, setOpened] = useState<{ what: 'edit' | 'history'; c: Person } | null>(null)
   const box = useRef<HTMLInputElement>(null)
   const server = online && !user?.offline
-  const rows = useMemo(() => findClients(catalog?.customers ?? [], way, text), [catalog, way, text])
+  const rows = useMemo(() => findClients(catalog?.customers ?? [], text, order), [catalog, text, order])
   const mark = Math.min(at < 0 && text.trim() && rows.length === 1 ? 0 : at, rows.length - 1), marked = rows[mark] as Person | undefined
   const pick = (c?: Person) => { if (!c) return; till.setCustomer(c); onClose() }
 
@@ -103,43 +102,40 @@ export function FindCustomer({ onClose, onNew }: { onClose: () => void; onNew: (
   // A new name moves the client in the list, and it may no longer fit what was typed.
   const saved = (id: string) => {
     asked.current.delete(id); setFull(({ [id]: _, ...rest }) => rest)
-    const all = till.state.catalog?.customers ?? [], place = (t: string) => findClients(all, way, t).findIndex((c) => c.id === id), here = place(text)
+    const all = till.state.catalog?.customers ?? [], place = (t: string) => findClients(all, t, order).findIndex((c) => c.id === id), here = place(text)
     if (here < 0) setText('')
     setAt(Math.max(0, here < 0 ? place('') : here))
   }
 
-  const by = (w: ClientWay) => { setWay(w); setText(''); setAt(unmarked()); box.current?.focus() }
+  const sort = (o: ClientOrder) => { setOrder(o); setAt(unmarked()); box.current?.focus() }
   const show = (what: 'edit' | 'history') => marked && setOpened({ what, c: marked })
-  const finds = ways.map(([w, key, name]) => ({ key, text: name, act: () => by(w), on: way === w, off: false }))
   const keys = [{ key: 'F2', text: 'History', act: () => show('history'), off: !server || !marked }, { key: 'F3', text: 'New', act: onNew, off: !server }, { key: 'F10', text: 'Edit', act: () => show('edit'), off: !server || !marked }, { key: 'F12', text: 'Cancel', act: onClose, off: false }]
   const act = useRef<{ key: string; act: () => void; off: boolean }[]>([])
-  act.current = [...finds, ...keys, { key: 'F1', act: () => setHelp(true), off: false }]
+  act.current = [...keys, { key: 'F1', act: () => setHelp(true), off: false }]
   useEffect(() => {
     if (opened || help) return
     const press = (e: KeyboardEvent) => {
+      if (!/^F\d{1,2}$/.test(e.key)) return
+      e.preventDefault() // F5 would load the whole till again
       const k = act.current.find((k) => k.key === e.key)
-      if (!k) return
-      e.preventDefault()
-      if (!k.off && !e.repeat) k.act()
+      if (k && !k.off && !e.repeat) k.act()
     }
     window.addEventListener('keydown', press)
     return () => window.removeEventListener('keydown', press)
   }, [opened, help])
 
-  const all = columns((c) => full[c.id] ?? c, server)
-  const cols = [...all.filter((c) => c.key === way), ...all.filter((c) => c.key !== way)].map((c) => ({ ...c, tint: c.key === way }))
+  const cols = columns((c) => full[c.id] ?? c, server).map((c) => ({ ...c, tint: c.key === order }))
   if (opened?.what === 'edit') return <EditCustomer id={opened.c.id} onSaved={saved} onClose={() => setOpened(null)} />
   if (opened) return <CustomerHistory customer={opened.c} onClose={() => setOpened(null)} />
   return (
     <Modal title="FIND CLIENT" width={1280} onClose={onClose}>
       <form className="find-item" onSubmit={(e) => { e.preventDefault(); pick(marked) }}>
-        <div className="look-for"><label htmlFor="look-client">Search</label><input id="look-client" ref={box} data-first="" className="input" autoComplete="off" spellCheck={false} placeholder={`Type ${ways.find(([w]) => w === way)![3]}`} value={text} onChange={(e) => { setText(e.target.value); setAt(unmarked()) }} onKeyDown={(e) => { const to = e.key === 'Enter' && !marked && text.trim() && rows.length ? 0 : gridKey(e.key, mark, rows.length); if (to !== null) { e.preventDefault(); setAt(to) } }} /><Btn onClick={() => setHelp(true)}>Help</Btn></div>
-        <div className="keys-row five" role="group" aria-label="Search by">{finds.map((k) => <button key={k.key} type="button" className="fkey" aria-pressed={k.on} onClick={k.act}><span>{k.text}</span><kbd>{k.key}</kbd></button>)}</div>
-        <div className="list-and-facts"><Grid label="Clients" cols={cols} count={rows.length} row={(i) => rows[i]} at={mark} onAt={setAt} onOpen={(c) => pick(c)} sort={way} onSort={(k) => by(k as ClientWay)} need={need} empty={text ? `Nobody matches “${text.trim()}”.` : 'No clients yet.'} />
+        <div className="look-for"><label htmlFor="look-client">Search</label><input id="look-client" ref={box} data-first="" className="input" autoComplete="off" spellCheck={false} placeholder="Type a name, company, customer number, phone or email" value={text} onChange={(e) => { setText(e.target.value); setAt(unmarked()) }} onKeyDown={(e) => { const to = e.key === 'Enter' && !marked && text.trim() && rows.length ? 0 : gridKey(e.key, mark, rows.length); if (to !== null) { e.preventDefault(); setAt(to) } }} /><Btn onClick={() => setHelp(true)}>Help</Btn></div>
+        <div className="list-and-facts"><Grid label="Clients" cols={cols} count={rows.length} row={(i) => rows[i]} at={mark} onAt={setAt} onOpen={(c) => pick(c)} sort={order} onSort={(k) => sort(k as ClientOrder)} need={need} empty={text ? `Nobody matches “${text.trim()}”.` : 'No clients yet.'} />
           {marked ? <ClientFacts c={marked} full={full[marked.id]} note={server ? failed : 'Offline: the rest shows when this till is connected.'} /> : <section className="client-facts none">{rows.length > 0 && 'Choose a client to see everything about them.'}</section>}</div>
         <div className="keys-row five" role="group" aria-label="Keys">{keys.map((k) => <button key={k.key} type="button" className="fkey" disabled={k.off} onClick={k.act}><span>{k.text}</span><kbd>{k.key}</kbd></button>)}<button type="submit" className="fkey ok" disabled={!marked}><span>OK</span><kbd>Enter</kbd></button></div>
       </form>
-      {help && <Say title="Help" onClose={() => setHelp(false)}><p>Press <b>Name</b>, <b>Company</b>, <b>Cust No.</b>, <b>Phone</b> or <b>Email</b> to choose what to search in. The list is sorted by it. Then type in <b>Search</b>.</p><p style={{ marginTop: 8 }}>Choose a line with the arrow keys or the mouse and press <b>Enter</b> to put the client on the sale. Scroll the list sideways for more columns. <b>Edit</b> opens everything to change it, and <b>History</b> shows what they bought.</p></Say>}
+      {help && <Say title="Help" onClose={() => setHelp(false)}><p>Type in <b>Search</b>: a name, a company, a customer number, a phone number or an email address. What begins with your letters comes first. Click a heading to sort the list by it.</p><p style={{ marginTop: 8 }}>Choose a line with the arrow keys or the mouse and press <b>Enter</b> to put the client on the sale. Scroll the list sideways for more columns. <b>Edit</b> opens everything to change it, and <b>History</b> shows what they bought.</p></Say>}
     </Modal>
   )
 }

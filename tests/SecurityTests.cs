@@ -369,6 +369,22 @@ public class SecurityTests(Shop shop)
         code = (string)(await owner.Post($"/admin/tills/{t.Id}/code")).Ok()["code"]!;
         shop.Clock.Forward(TimeSpan.FromMinutes(16));
         (await shop.NewBrowser().Post("/till/enrol", new { code })).Is(401, "till.code");
+
+        // The codes of a demo have no time limit. They still work once, and blocking the till ends them.
+        async Task<string> Lasting()
+        {
+            var made = (string)(await owner.Post($"/admin/tills/{t.Id}/code")).Ok()["code"]!;
+            await shop.Query<long?>("UPDATE Tills SET EnrolCodeExpires = @e WHERE Id = @t", ("@e", SmaRetail.Services.Seed.NoLimit), ("@t", t.Id));
+            return made;
+        }
+        code = await Lasting();
+        shop.Clock.Forward(TimeSpan.FromDays(3));
+        (await shop.NewBrowser().Post("/till/enrol", new { code })).Ok();
+        (await shop.NewBrowser().Post("/till/enrol", new { code })).Is(401, "till.code");
+        owner = await shop.OwnerNow();
+        code = await Lasting();
+        (await owner.Post($"/admin/tills/{t.Id}/block")).Ok();
+        (await shop.NewBrowser().Post("/till/enrol", new { code })).Is(401, "till.code");
     }
 
     [Fact]
