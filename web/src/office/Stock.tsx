@@ -9,7 +9,6 @@ import { best } from '../lib/look'
 import { ago, count, dateTime, day, money, plural, qty, rsShort } from '../lib/format'
 import { Btn, Check, Confirm, Empty, Field, FindBox, FormModal, ItemPicker, itemName, Modal, Notice, PAGE, Pager, QtyBox, SearchBox, Seg, Table, Tag, colsBy, useToast, useTry, type By, type Item } from '../lib/ui'
 import { HANDHELD } from '../lib/handheld'
-import { HandheldButton } from './Handheld'
 import { StoreField, useOneStore, useSession } from './session'
 import { CategorySelect, CategoryTag, ItemCell, type Category } from './category'
 import { leftText, useLeaving } from './Leaving'
@@ -648,7 +647,7 @@ function Sockets({ readers, here, onOpen, onAdd, onRemove }: { readers: Reader[]
     <section className="card pad stack">
       <div className="row between wrap"><div className="grow" style={{ flexBasis: 300 }}><h2>Used and free antennas</h2>
         <p className="muted">{!all ? `No reader is connected${here ? ` at ${here}` : ' yet'}.` : <><b className="num">{used}</b> of <b className="num">{all}</b> in use on {plural(devices.length, 'reader')}. {free ? `${free} free.` : 'All are in use.'}</>} Need more? Each D2184B adds 4 antennas, a U300 adds 4 or 8.</p></div>
-        {onAdd && <div className="row wrap"><HandheldButton /><Btn look="primary" icon={<Plus size={18} />} onClick={onAdd}>{all ? 'Connect another device' : 'Connect a device'}</Btn></div>}</div>
+        {onAdd && <Btn look="primary" icon={<Plus size={18} />} onClick={onAdd}>{all ? 'Connect another device' : 'Connect a device'}</Btn>}</div>
       {devices.map(({ r: device, sockets }) => { const r = device as Reader, life = lifeOf(r), never = life?.text === 'Not connected yet'; return <div key={r.id} className="sockets"><div><span className="strong">{r.name}</span><div className="sub">{deviceOf(r)[0]}</div>{life && <Tag kind={life.kind}>{life.text}</Tag>}</div>
         <div className="ports">{sockets.map(({ number, job }) => { const there = pluggedIn(r, number)
           return <button key={number} type="button" className={!job ? '' : there === false || never ? 'used off' : 'used'} disabled={!onOpen} onClick={() => onOpen?.(r)}><b className="num">{number}</b> {job ? jobName(job) : 'Free'}{there === false ? (job ? ', not plugged in' : ', no antenna') : there && !job ? ', antenna plugged in' : ''}</button> })}</div>

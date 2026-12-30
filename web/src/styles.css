@@ -933,4 +933,14 @@ textarea.input { padding-block: 9px; resize: vertical; line-height: 1.45; }
 .good-text { color: var(--green-ink); font-weight: 600; }
 .nowrap { white-space: nowrap; }
 .wrap-text { white-space: normal; max-width: 46ch; }
+/* On a phone the button of each person stays in sight. The staff number and last sign-in are in the window that a tap on the row opens. */
+@media (max-width: 560px) {
+  .filters.grow { flex-basis: 100%; }
+  .filters.grow .search { max-width: none; }
+  .staff-list .list :is(th, td):is(:nth-child(3), :nth-child(4)) { display: none; }
+  .staff-list .list :is(th, td) { padding-inline: 8px; }
+  .staff-list .list :is(th, td):nth-child(5) { padding-inline: 0; }
+  .staff-list .list :is(th, td):first-child { padding-left: 14px; }
+  .staff-list .list td:first-child { white-space: normal; }
+}
 @media (max-width: 560px) { .count-tiles { grid-auto-flow: row; grid-template-columns: 1fr 1fr; } .thumb.big { width: 76px; height: 76px; } }

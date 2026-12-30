@@ -93,13 +93,19 @@ Edit `appsettings.json` in that folder:
 | `DataDir` | Where the keys and backups are kept. The default is `shop-data` beside the program. |
 | `Urls` | The address the program listens on. The default is `http://localhost:5280`. IIS ignores it. |
 | `SignInsPerMinute` | Sign-in tries allowed each minute from one address. The default is 20. |
-| `Handhelds` | An address for the C72 app on the shop's own network, such as `https://*:5443`. Empty means off, which is the default. See [The C72 app](#the-c72-app). |
+| `Handhelds` | An address for other computers and phones on the shop's own network, such as `https://*:5443`. Empty means off, which is the default. See [A second computer in the shop](#a-second-computer-in-the-shop). |
 
-The program refuses plain HTTP from any other computer, and there is no setting to turn that off. Something in front of it must provide HTTPS. Only the C72 app does without that, see [The C72 app](#the-c72-app).
+The program refuses plain HTTP from any other computer, and there is no setting to turn that off. Something in front of it must provide HTTPS, or the setting `Handhelds` gives an encrypted address of its own.
 
 ### A second computer in the shop
 
-For a computer on the same network, the address of the setting `Handhelds` works in a browser too, such as `https://192.168.1.10:5443`. The program reads its addresses when it starts, so start it again after a network cable was plugged in. Port 5443 has to be open in the Windows firewall, see [The C72 app](#the-c72-app). The program made that certificate itself, so the browser of the other computer warns about it once. The connection is encrypted all the same. For lasting use, give the program a real certificate in one of these ways:
+For a computer on the same network, the address of the setting `Handhelds` works in a browser too, such as `https://192.168.1.10:5443`. The program reads its addresses when it starts, so start it again after a network cable was plugged in. Port 5443 has to be open in the Windows firewall. In PowerShell as administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName "SMA Retail" -Direction Inbound -Protocol TCP -LocalPort 5443 -Profile Private -Action Allow
+```
+
+The program made that certificate itself, so the browser of the other computer warns about it once. The connection is encrypted all the same. For lasting use, give the program a real certificate in one of these ways:
 
 **With IIS:** install the .NET 10 Hosting Bundle, create a site that points to the folder, and add an HTTPS binding with a certificate. Use one worker process. Give the application pool's account permission to change the data folder, and to use the database: in SQL Server Management Studio make an empty database `SmaRetail`, add a login for `IIS APPPOOL\<the pool's name>`, and make it `db_owner` of that database. In the pool's advanced settings, set the start mode to AlwaysRunning and the idle time-out to 0, or the daily backup will not run while the site sleeps.
 
@@ -284,7 +290,7 @@ You can stop at any time; what was added stays. Open the same list again to go o
 
 ### From an EPC to a tag
 
-An EPC given by the system is only a number until it is on a tag. **Download the list**, shown after saving and in Stock, RFID, EPC list, gives a file for a label printer. Or write them one by one with **Write tags** in [the C72 app](#the-c72-app). If a piece already has a tag, open its line in the EPC list and read that tag: its EPC takes the place of the given one. The list marks those that are "Not on a tag yet".
+An EPC given by the system is only a number until it is on a tag. **Download the list**, shown after saving and in Stock, RFID, EPC list, gives a file for a label printer. If a piece already has a tag, open its line in the EPC list and read that tag: its EPC takes the place of the given one. The list marks those that are "Not on a tag yet".
 
 ## Keyboard shortcuts
 
@@ -353,60 +359,9 @@ From then on:
 - a door reader sounds the alarm when an unpaid item passes it
 - a piece past its expiry date is refused at the till
 
-### The app for any Android phone
+### Handheld readers
 
-`handheld/SMA-Retail-Android.apk` opens SMA Retail on any phone or tablet with Android 8 or later. It asks once whether the phone is a **till** or the **office**, and the Back key has a menu to change that. It is not for reading RFID tags with the phone itself: the reader at the counter does that.
-
-Make it on the computer the program runs on, while the program runs with `Handhelds` on (needs JDK 17 and the Android SDK):
-
-```
-node handheld/build-phone.mjs
-```
-
-The app gets this computer's addresses and the code of the certificate the program made, and talks to no other computer. So make it again when the program moves to another computer. When only the address changes, type the new one in the app. Copy the file to the phone, open it there and allow the installation. The phone has to be on the same network as the computer.
-
-Make a till of its own for each phone in Admin, Tills. A phone that is set up as a till that exists stops that till on its old device. Without a connection an open till goes on selling, but the app cannot be opened again until the connection is back.
-
-`node handheld/phone/tests/run.mjs` checks the part that needs no Android.
-
-### The C72 app
-
-The handheld is switched off for now: the pages do not show it anywhere. To bring it back, set `HANDHELD` to `true` in `web/src/lib/handheld.ts` and build the pages again.
-
-An Android app for the Chainway C72, in the folder `handheld`. Hold the scan key to read, let go to stop.
-
-| In the app | What it does |
-|---|---|
-| **Add stock** | Reads the tags the company put on new stock. Choose the item, its expiry date and batch, read the carton, save. Each new tag adds one to stock. **Already in stock** links the tags without changing the figure. |
-| **Check** | Says what tags are: item, SKU, flag, expiry date. With a barcode, it says how many came in, were sold and are left in each store. |
-| **Count stock** | Reads along the shelves into a count. Finish the count on the computer, in Stock, Counts. |
-| **Find a piece** | Leads to one piece by its EPC. It beeps faster when it is closer. |
-| **Write tags** | Puts the EPCs of the system on blank tags, one at a time, and reads each one back. It refuses a tag that is already on a piece here. |
-
-Staff sign in with their own name and password and see only what their role allows. It needs a connection. If the connection breaks, what was read stays on the screen until it is back.
-
-**Putting it on the C72:** copy `handheld/SMA-Retail-C72.apk` to the handheld over USB, open it there in the file manager and allow the installation.
-
-**Over the shop's Wi-Fi:**
-
-1. Start the program with `--Handhelds https://*:5443`, or put `"Handhelds": "https://*:5443"` in `appsettings.json`.
-2. Let Windows allow port 5443 on private networks. In PowerShell as administrator:
-   ```powershell
-   New-NetFirewallRule -DisplayName "SMA Retail handhelds" -Direction Inbound -Protocol TCP -LocalPort 5443 -Profile Private -Action Allow
-   ```
-3. On the computer open Admin, RFID readers and press **Connect a C72**. On the handheld, scan the QR code.
-
-The program makes its own certificate for this address. The QR code tells the app which one it is, and the app talks to no other. Give the computer a fixed address in the router, or the code has to be scanned again when the address changes.
-
-**Over a USB cable, for trying it:** turn on USB debugging on the C72, connect it and type this on the computer. Then press **Use the cable** in the app.
-
-```powershell
-adb reverse tcp:5280 tcp:5280
-```
-
-**Building it:** needs JDK 17 and the Android SDK (platform 34). Put `DeviceAPI_V2.0.3_20260313.aar` from Chainway's SDK in `handheld/app/libs`. It belongs to Chainway and is not in this repository. Then run `gradlew assembleRelease` in `handheld`. The app is signed with the key of the computer that built it, so one built on another computer installs only after the old one is removed.
-
-### Other handheld readers
+The pages do not offer a handheld for now. To bring the choice back, set `HANDHELD` to `true` in `web/src/lib/handheld.ts` and build the pages again.
 
 Use the reader's keyboard mode (on Chainway devices, the Keyboard Emulator app). Set it to send the EPC in hexadecimal followed by Enter. It then types into the till, the counts and the link screen like a barcode scanner.
 
@@ -536,7 +491,6 @@ What is left to you: full-disk encryption on the server and till computers, Wind
 |---|---|
 | `server` | ASP.NET Core 10, EF Core, SQL Server. The built pages are in `server/wwwroot`. |
 | `web` | Next.js, React and TypeScript. `src/app` holds the addresses, `src/till` the till, `src/office` the office. |
-| `handheld` | The Android app for the Chainway C72, in Java. |
 | `shared` | Price examples that both the server and the till must work out the same way. |
 | `tests` | Server tests. The web tests are in `web/tests`. |
 | `tools` | The RFID reader simulator, the program that makes the sample items, and the one that moves data from the older version. |
@@ -549,7 +503,6 @@ cd web; npm install; npm run build    # rebuild the pages after changing them
 cd web; npm run dev                   # pages that change while you edit, on port 5282, with the server running
 cd web; npm test                      # web tests
 cd tests; dotnet test                 # server tests, about 3 minutes. They make and delete their own databases on .\SQLEXPRESS
-cd handheld; node tests/run.mjs       # the parts of the C72 app that need no handheld
 ```
 
 Stop the server before building it again, because Windows locks a running program.
