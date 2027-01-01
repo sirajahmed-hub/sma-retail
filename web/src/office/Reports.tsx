@@ -2,7 +2,7 @@ import { Link, useNavigate, useSearchParams } from '../lib/nav'
 import { ArrowLeft, Download, Printer } from 'lucide-react'
 import { query, useApi } from '../lib/api'
 import { count, day, money, percent, qty } from '../lib/format'
-import { Btn, Notice, Table } from '../lib/ui'
+import { Btn, Notice, printPage, Table } from '../lib/ui'
 import { useRange, useSession } from './session'
 
 type Known = { key: string; title: string; help: string }
@@ -38,7 +38,7 @@ function show(v: string | number | null, type: string) {
 
 function View({ name: key }: { name: string }) {
   const go = useNavigate()
-  const { store, stores } = useSession()
+  const { store, stores, today } = useSession()
   const [range, picker] = useRange('month')
   const q = query({ ...range, storeId: store })
   const { data: r, loading, error } = useApi<Report>(`/reports/${key}${q}`)
@@ -47,7 +47,7 @@ function View({ name: key }: { name: string }) {
   return (
     <div className="page">
       <div className="page-head"><div><Btn className="no-print" look="quiet" size="small" icon={<ArrowLeft size={16} />} onClick={() => go('/reports')} style={{ marginLeft: -10 }}>All reports</Btn><h1>{r?.title ?? 'Report'}</h1><p>{key === 'stock' ? 'Today' : `${day(range.from)} to ${day(range.to)}`}, {stores.find((s) => s.id === store)?.name ?? 'all stores'}. {r?.note}</p></div>
-        <div className="row no-print"><Btn icon={<Printer size={17} />} disabled={!r} onClick={() => window.print()}>Print</Btn><a className="btn" href={`/api/reports/${key}${q}&format=csv`} download><Download size={17} />CSV for Excel</a></div></div>
+        <div className="row no-print"><Btn icon={<Printer size={17} />} disabled={!r} onClick={() => printPage(`${r!.title} ${key === 'stock' ? today : range.from === range.to ? range.to : `${range.from} to ${range.to}`}`)}>Print</Btn><a className="btn" href={`/api/reports/${key}${q}&format=csv`} download><Download size={17} />CSV for Excel</a></div></div>
       {key !== 'stock' && <div className="filters no-print">{picker}</div>}
       <section className="card"><Table about={q} rows={r?.rows} loading={loading} error={error} rowKey={(x) => String(r!.rows.indexOf(x))} empty="Nothing to show for these dates."
         cols={(r?.columns ?? []).map((c, i) => ({ head: c.name, n: right(c.type), cell: (x: Report['rows'][number]) => (strong.includes(String(x[0])) ? <b>{show(x[i], c.type)}</b> : show(x[i], c.type)) }))}

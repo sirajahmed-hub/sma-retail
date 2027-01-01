@@ -49,6 +49,7 @@ public sealed class Browser(HttpClient http)
     public Task<Answer> Get(string path) => Send(HttpMethod.Get, path);
     public Task<Answer> Post(string path, object? body = null) => Send(HttpMethod.Post, path, body ?? new { });
     public Task<Answer> Put(string path, object body) => Send(HttpMethod.Put, path, body);
+    public Task<Answer> Delete(string path) => Send(HttpMethod.Delete, path);
 }
 
 /// <summary>A working till: enrolled, signed in, with a shift open.</summary>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowLeftRight, ChevronRight, KeyRound, Monitor, Store as StoreIcon } from 'lucide-react'
+import { Secret } from '../lib/account'
 import { api, ApiError, messageOf } from '../lib/api'
 import { Door as Frame } from '../lib/door'
 import { useNewVersion } from '../lib/offline'
@@ -98,7 +99,7 @@ function Enrol({ chosen, onBack }: { chosen?: TillChoice | null; onBack?: () => 
       <form className="stack" onSubmit={(e) => e.preventDefault()}>
         <Field label="Set-up code"><input autoFocus data-first autoComplete="off" placeholder="XXXX-XXXX" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} style={{ fontSize: '1.4rem', letterSpacing: '.12em', textAlign: 'center' }} /></Field>
         {error && <Notice kind="bad">{error}</Notice>}
-        <Btn look="primary" size="big" block type="submit" disabled={code.replace('-', '').trim().length !== 8} onClick={async () => { setError(''); try { if (await till.enrol(code)) startAgain() } catch (e) { setError(messageOf(e)) } }}>Set up till</Btn>
+        <Btn look="primary" size="big" block type="submit" disabled={code.replace('-', '').trim().length !== 8} onClick={async () => { setError(''); try { if (await till.enrol(code, chosen?.id)) startAgain() } catch (e) { setError(messageOf(e)) } }}>Set up till</Btn>
         {onBack && <Btn block icon={<ArrowLeft size={17} />} onClick={onBack}>Back to the tills</Btn>}
       </form>
     </Door>
@@ -116,7 +117,7 @@ function SignIn({ onChange }: { onChange: () => void }) {
   const go = async () => {
     setError('')
     if (!ready) return
-    try { await till.signIn(code, pin) } catch (e) { setError(messageOf(e) + (several && e instanceof ApiError && e.code === 'till.otherstore' ? ' Press “Change till” to open it.' : '')); setPin(''); pinBox.current?.focus() }
+    try { await till.signIn(code, pin) } catch (e) { setError(messageOf(e) + (several && e instanceof ApiError && (e.code === 'till.otherstore' || e.code === 'store.off') ? ' Press “Change till” to open the right one.' : '')); setPin(''); pinBox.current?.focus() }
   }
   return (
     <Door title="Sign in to sell">
@@ -126,7 +127,7 @@ function SignIn({ onChange }: { onChange: () => void }) {
       <form className="stack" onSubmit={(e) => e.preventDefault()}>
         <div className="grid2">
           <Field label="Staff number"><input autoFocus data-first inputMode="numeric" autoComplete="off" maxLength={8} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); pinBox.current?.focus() } }} /></Field>
-          <Field label="PIN"><input ref={pinBox} type="password" inputMode="numeric" autoComplete="off" maxLength={10} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} /></Field>
+          <Field label="PIN"><Secret ref={pinBox} digits autoComplete="off" value={pin} onChange={setPin} /></Field>
         </div>
         {error && <Notice kind="bad">{error}</Notice>}
         <Btn look="primary" size="big" block type="submit" disabled={!ready} onClick={go}>Sign in</Btn>

@@ -58,7 +58,7 @@ type Open = 'new' | 'clone' | 'del' | 'help' | 'stock' | 'reduce' | 'prices' | '
 const TABS: [Tab, string][] = [['browse', 'Browse'], ['detail', 'Detail'], ['sales', 'Sales'], ['pricing', 'Pricing'], ['ordering', 'Ordering'], ['notes', 'Notes'], ['matrix', 'Matrix'], ['kit', 'Kit'], ['special', 'Special'], ['epc', 'EPC']]
 
 export default function Inventory() {
-  const { can, store, zone, business, taxInside } = useSession()
+  const { can, store, zone, business, taxInside, today } = useSession()
   const [params] = useSearchParams()
   const may = can('products'), seesCost = can('cost')
   const sheet = useMemo<Sheet<Row>>(() => ({ path: '/inventory', kind: 'items', cols: cols(zone, seesCost, taxInside), sort: 'name', mayFlag: can('products', 'stock', 'purchasing'), name: ['item', 'items'], front: { sku: ['code'] }, extra: { storeId: store || undefined }, shape: withFigures as never,
@@ -102,7 +102,8 @@ export default function Inventory() {
     const rows = await allRows<Row>(kind === 'order' ? '/inventory' + query({ show: 'low', storeId: store, sort: 'supplier' }) : s.path)
     const value = rows.reduce((n, r) => n + Math.round((Math.max(0, r.onHand) * (r.avgCost ?? 0)) / 1000), 0)
     const base: [string, (r: Row) => ReactNode, boolean?][] = [['SKU', (r) => r.sku], ['Description', (r) => itemName(r)], ['Dept', (r) => r.dept]]
-    print(<ListSheet title={`${business}: ${{ stock: 'Inventory', price: 'Price list', order: 'Items to reorder' }[kind]}`} sub={plural(rows.length, 'item')} rows={rows} cols={kind === 'price' ? [...base, ['Regular', (r) => money(r.price), true], ['Level 2', (r) => m0(r.price2), true], ['Level 3', (r) => m0(r.price3), true], ['Level 4', (r) => m0(r.price4), true]]
+    const name = { stock: 'Inventory', price: 'Price list', order: 'Items to reorder' }[kind]
+    print(`${name} ${today}`, <ListSheet title={`${business}: ${name}`} sub={plural(rows.length, 'item')} rows={rows} cols={kind === 'price' ? [...base, ['Regular', (r) => money(r.price), true], ['Level 2', (r) => m0(r.price2), true], ['Level 3', (r) => m0(r.price3), true], ['Level 4', (r) => m0(r.price4), true]]
       : kind === 'order' ? [...base, ['Supplier', (r) => r.supplier], ['In stock', (r) => qty(r.onHand), true], ['Reorder point', (r) => q0(r.reorderPoint), true], ['On order', (r) => q0(r.onOrder), true]] : [...base, ['EPCs', (r) => count(r.epcs), true], ['In stock', (r) => (r.kind === 'standard' ? qty(r.onHand) : ''), true], ...(seesCost ? [['Avg. cost', (r) => m0(r.avgCost), true] as [string, (r: Row) => ReactNode, boolean]] : []), ['Price', (r) => money(r.price), true]]}
       foot={kind === 'stock' && seesCost ? <tr><td colSpan={5}>Value of the stock</td><td className="n" colSpan={2}>{rs(value)}</td></tr> : undefined} />)
   })

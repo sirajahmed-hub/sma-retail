@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowLeft, Banknote, Check as CheckIcon, Coins, CreditCard, Delete, LogOut, Nfc, NotebookPen, Printer, RotateCcw, ScrollText, ShieldCheck, Smartphone, Trash2 } from 'lucide-react'
+import { Secret } from '../lib/account'
 import { api, query, messageOf } from '../lib/api'
 import { cleanCode, isReceiptNo } from '../lib/codes'
 import { cleanEpc } from '../lib/epc'
@@ -30,7 +31,7 @@ export function ApprovalDialog({ permission, why, onDone, onClose }: { permissio
     <FormModal title="A supervisor must approve this" action="Approve" width={420} onClose={onClose} disabled={!code || pin.length < 6} save={async () => onDone(await till.approve(code, pin, permission))}>
       <Notice kind="warn">{why ?? permText[permission]}</Notice>
       <Field label="Supervisor's staff number"><input inputMode="numeric" autoComplete="off" autoFocus data-first value={code} onChange={(e) => setCode(e.target.value.trim())} /></Field>
-      <Field label="PIN"><input type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} /></Field>
+      <Field label="PIN"><Secret digits autoComplete="off" value={pin} onChange={setPin} /></Field>
     </FormModal>
   )
 }

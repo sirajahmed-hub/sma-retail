@@ -78,7 +78,7 @@ public sealed class SignInService(Db db, Audit audit, TimeProvider clock, IDataP
     public async Task<string?> Rescue(string userName)
     {
         var name = userName.Trim().ToLowerInvariant();
-        var user = await db.Users.FirstOrDefaultAsync(u => u.UserName == name);
+        var user = await db.Users.FirstOrDefaultAsync(u => u.UserName == name && u.RemovedAt == null);
         if (user is null) return null;
         var once = Secrets.NewCode(16);
         user.PasswordHash = Secrets.Hash(once); user.MustChangePassword = true; user.Active = true; user.FailedCount = 0; user.LockedUntil = null;

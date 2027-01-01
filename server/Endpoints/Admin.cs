@@ -15,6 +15,7 @@ public record RoleBody(string Name, string[] Permissions, bool RequireTwoFactor)
 /// <summary>Someone new, with what they sign in with the first time. Without a password the program makes one that works once.</summary>
 public record NewPersonBody(string UserName, string FullName, string? StaffCode, Guid RoleId, Guid? StoreId, bool Active, string? Phone = null, string? Pin = null, string? Password = null, bool Keep = false) : UserBody(UserName, FullName, StaffCode, RoleId, StoreId, Active, Phone);
 public record ResetPin(string Pin);
+public record PersonActive(bool Active);
 /// <summary>A new password for someone else. Unless they may keep it, they choose their own at the next sign-in.</summary>
 public record ResetPassword(string? Password = null, bool Keep = false);
 
@@ -158,7 +159,7 @@ public static class AdminEndpoints
                 if (!ok) throw new Refuse("setting.value", $"\"{known.Label}\" has a value that is not allowed.");
                 var before = await s.Get(key);
                 if (before == v) continue;
-                if (key == "staff.cashiers" && await s.Cashiers() is var there && there > int.Parse(v)) throw new Refuse("staff.cashiers", $"There are {there:N0} cashiers already. Choose {there:N0} or more, or switch some off first.", 409);
+                if (key == "staff.cashiers" && await s.Cashiers() is var there && there > int.Parse(v)) throw new Refuse("staff.cashiers", $"There are {there:N0} cashiers already. Choose {there:N0} or more, or disable some first.", 409);
                 await s.Set(key, v);
                 await audit.Write("setting.changed", known.Label, wordy ? "" : $"{before} to {v}");
             }
@@ -193,7 +194,7 @@ public static class AdminEndpoints
     {
         admin.MapGet("/users", async (string? q, int? page, int? size, Db db, Current me, SettingsStore settings) =>
         {
-            var people = db.Users.AsNoTracking().Where(u => me.User!.StoreId == null || u.StoreId == me.User.StoreId);
+            var people = db.Users.AsNoTracking().Where(u => u.RemovedAt == null && (me.User!.StoreId == null || u.StoreId == me.User.StoreId));
             foreach (var w in Common.Words(q))
             {
                 var like = Common.Like(w);
@@ -227,13 +228,42 @@ public static class AdminEndpoints
         {
             var u = await FindUser(db, me, id);
             var roleBefore = u.Role!.Name;
-            if (id == me.UserId && (!b.Active || b.RoleId != u.RoleId)) throw new Refuse("staff.self", "You cannot change your own role or switch yourself off.");
+            if (id == me.UserId && (!b.Active || b.RoleId != u.RoleId)) throw new Refuse("staff.self", "You cannot change your own role or disable yourself.");
             await Fill(u, b, db, me, settings);
             await db.SaveChangesAsync();
             await NeedAnOwner(db);
             if (!u.Active) await db.Sessions.Where(s => s.UserId == id).ExecuteDeleteAsync();
             var role = await db.Roles.Where(r => r.Id == u.RoleId).Select(r => r.Name).FirstAsync();
-            await audit.Write("staff.changed", u.UserName, (role == roleBefore ? "" : $"Role {roleBefore} to {role}. ") + (u.Active ? "" : "Switched off"), u.StoreId);
+            await audit.Write("staff.changed", u.UserName, (role == roleBefore ? "" : $"Role {roleBefore} to {role}. ") + (u.Active ? "" : "Disabled"), u.StoreId);
+            return Results.NoContent();
+        }).Needs(Perm.Staff);
+
+        // Someone who may not sign in for now. They are signed out everywhere at once, and can be let in again.
+        admin.MapPost("/users/{id:guid}/active", async (Guid id, PersonActive b, Db db, Current me, Audit audit, SettingsStore settings) =>
+        {
+            var u = await FindUser(db, me, id);
+            if (id == me.UserId) throw new Refuse("staff.self", "You cannot disable yourself.");
+            if (u.Active == b.Active) return Results.NoContent();
+            if (b.Active) await NeedRoomFor(u, u.Role!, settings);
+            u.Active = b.Active;
+            await db.SaveChangesAsync();
+            await NeedAnOwner(db);
+            if (!u.Active) await db.Sessions.Where(s => s.UserId == id).ExecuteDeleteAsync();
+            await audit.Write(u.Active ? "staff.enabled" : "staff.disabled", u.UserName, u.FullName, u.StoreId);
+            return Results.NoContent();
+        }).Needs(Perm.Staff);
+
+        // Someone who will not come back. Receipts, shifts and records keep their name, and a till that was offline may still send a sale of theirs, so the row stays without anything to sign in with.
+        admin.MapDelete("/users/{id:guid}", async (Guid id, Db db, Current me, Audit audit, TimeProvider clock) =>
+        {
+            var u = await FindUser(db, me, id);
+            if (id == me.UserId) throw new Refuse("staff.self", "You cannot remove yourself.");
+            u.RemovedAt = clock.GetUtcNow().UtcDateTime; u.Active = false; u.Phone = "";
+            u.PasswordHash = ""; u.PinHash = null; u.TotpEnabled = false; u.TotpSecret = null; u.RecoveryHashes = "";
+            await db.SaveChangesAsync();
+            await NeedAnOwner(db);
+            await db.Sessions.Where(s => s.UserId == id).ExecuteDeleteAsync();
+            await audit.Write("staff.removed", u.UserName, $"{u.FullName}, staff number {u.StaffCode}", u.StoreId);
             return Results.NoContent();
         }).Needs(Perm.Staff);
 
@@ -326,7 +356,7 @@ public static class AdminEndpoints
     /// <summary>Nobody can touch the account of someone who is allowed to do more than they are.</summary>
     private static async Task<User> FindUser(Db db, Current me, Guid id)
     {
-        var u = await db.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Id == id) ?? throw Refuse.NotFound("That person");
+        var u = await db.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Id == id && u.RemovedAt == null) ?? throw Refuse.NotFound("That person");
         if (me.User!.StoreId is { } s && u.StoreId != s) throw new Refuse("store.denied", "That person does not work at your store.", 403);
         if (!u.Role!.PermissionSet().IsSubsetOf(me.Perms)) throw new Refuse("auth.denied", "That person's role can do more than yours, so you cannot change their account.", 403);
         return u;
@@ -382,6 +412,13 @@ public static class AdminEndpoints
         r.Name = Common.Text(b.Name, "The role name", 40); r.RequireTwoFactor = b.RequireTwoFactor; r.Permissions = string.Join(',', wanted);
     }
 
+    /// <summary>Whether there is a place left for one more cashier.</summary>
+    private static async Task NeedRoomFor(User u, Role role, SettingsStore settings)
+    {
+        if (SettingsStore.IsCashier(role) && await settings.Number("staff.cashiers") is var most && await settings.Cashiers(u.Id) >= most)
+            throw new Refuse("staff.cashiers", $"You can have {most:N0} {(most == 1 ? "cashier" : "cashiers")}, and all places are taken. Raise the number in Admin, Settings, or disable someone who left.", 409);
+    }
+
     private static async Task Fill(User u, UserBody b, Db db, Current me, SettingsStore settings)
     {
         var name = Common.Text(b.UserName, "The user name", 40).ToLowerInvariant();
@@ -391,9 +428,7 @@ public static class AdminEndpoints
         if (b.StoreId is { } s) { me.NeedStore(s); if (!await db.Stores.AnyAsync(x => x.Id == s)) throw Refuse.NotFound("That store"); }
         else NeedAllStores(me);
         // Only someone who becomes a cashier now can go over the limit. Those who are one already can still get a new phone number.
-        if (b.Active && SettingsStore.IsCashier(role) && !(u.Active && u.Role is { } was && SettingsStore.IsCashier(was))
-            && await settings.Number("staff.cashiers") is var most && await settings.Cashiers(u.Id) >= most)
-            throw new Refuse("staff.cashiers", $"You can have {most:N0} {(most == 1 ? "cashier" : "cashiers")}, and all places are taken. Raise the number in Admin, Settings, or switch off someone who left.", 409);
+        if (b.Active && !(u.Active && u.Role is { } was && SettingsStore.IsCashier(was))) await NeedRoomFor(u, role, settings);
         u.UserName = name; u.FullName = Common.Text(b.FullName, "The name"); u.RoleId = role.Id; u.StoreId = b.StoreId; u.Active = b.Active;
         if (b.Phone is not null) u.Phone = Common.Text(b.Phone, "The phone number", 40, false);
         var code = Common.Text(b.StaffCode, "The staff number", 8, false);

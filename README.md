@@ -58,7 +58,7 @@ On the shop's own computer, double-click **Start SMA Retail.cmd** instead. It st
 
 Open <http://localhost:5280>. The first start takes about a minute, because it makes four weeks of sales for two stores.
 
-The sign-ins are in `server/shop-data/demo-logins.txt`. They are random and different each time a demo is made. The till is at <http://localhost:5280/till> and asks for a set-up code from the same file. Each code works once and has no time limit. After that the till stays set up in that browser. A code made in **Admin**, **Tills** works for 15 minutes.
+The sign-ins are in `server/shop-data/demo-logins.txt`. They are random and different each time a demo is made. The till is at <http://localhost:5280/till> and asks for a set-up code from the same file. Each code works once, only for its own till, and has no time limit. After that the till stays set up in that browser. A code made in **Admin**, **Tills** works for 15 minutes.
 
 To start again, stop the server, delete `server/shop-data`, and delete the database `SmaRetail` in SQL Server Management Studio. Or start it with another database: `dotnet run -- --Database SmaRetailDemo2 --demo`.
 
@@ -143,19 +143,26 @@ Everyone can change their own name, phone, PIN and password.
 - **At the till:** press your name at the top right, then **Change PIN** or **Change password**. **Log out**, beside it, is also the F12 key. If a shift is open or a sale is not finished, it tells you first. An unfinished sale stays on the till. After 30 minutes without a key, a click or a scan, the till logs out by itself. A cashier who leaves the till sooner presses F12.
 - **In the office:** press **Change password** at the bottom left, or your name above it.
 
-Changing a PIN or password needs the old one and a connection. Your user name, staff number, role and store are changed by whoever manages staff, in Admin, Staff. There an admin also sets how many cashiers there can be, up to 99,999.
+Changing a PIN or password needs the old one and a connection. Your user name, staff number, role and store are changed by whoever manages staff, in Users. There an admin also sets how many cashiers there can be, up to 99,999.
 
 Each person signs in only at tills of their own store. Admins, who have no single store, can use any till.
 
 ### Passwords of other people
 
-In Admin, Staff, an admin presses **Change password** beside a person, or **Change PIN** for a cashier. The old one is not needed, so this also helps someone who forgot it or was locked out after wrong tries. They are signed out everywhere, and the change is in the audit log, without the password itself. Unless you take the tick off, they choose a password of their own the first time they sign in with it.
+**Users**, in the menu on the left, lists everyone who can sign in. An admin presses **Change password** beside a person, or **Change PIN** for a cashier. The old one is not needed, so this also helps someone who forgot it or was locked out after wrong tries. They are signed out everywhere, and the change is in the audit log, without the password itself. Unless you take the tick off, they choose a password of their own the first time they sign in with it.
 
-**Add a person** asks for these at once: a till PIN for someone who only sells, a password for someone who works in the office. Cashiers have no password, because they sign in at the till with their staff number and PIN.
+**Add user** asks for these at once: a till PIN for someone who only sells, a password for someone who works in the office. Cashiers have no password, because they sign in at the till with their staff number and PIN.
+
+### Someone who leaves
+
+- **Disable** signs a person out everywhere and keeps them out until someone presses **Enable**. Use it for a holiday or a doubt.
+- **Remove** is for good. The account, phone number, password and PIN are deleted, and the user name and staff number are free for someone else. Only the name stays, on receipts and in the records.
+
+Nobody can disable or remove themselves, and there is always at least one person left who can manage staff and settings. A sale that a removed cashier made while the till was offline still comes in, marked for review.
 
 ## Stores
 
-**Add a store** is at the top of every office page, for people who may change settings and work across all stores. Then add its till in Admin, Tills, and its staff in Admin, Staff.
+**Add a store** is at the top of every office page, for people who may change settings and work across all stores. Then add its till in Admin, Tills, and its staff in Users.
 
 ## The windows
 
@@ -461,7 +468,7 @@ This needs a Windows user who may make databases in SQL Server. The person who i
 **On a different computer**, two-step sign-in no longer accepts the phone's codes, because the keys are tied to the old computer. Recovery codes still work. To link the phones again:
 
 1. Run the [rescue command](#locked-out) for the admin, sign in, and set up two-step sign-in again.
-2. For anyone else who uses it, open Admin, Staff, choose the person, and press "Reset two-step sign-in". They set it up again when they sign in.
+2. For anyone else who uses it, open Users, choose the person, and press "Reset two-step sign-in". They set it up again when they sign in.
 
 ## Locked out
 

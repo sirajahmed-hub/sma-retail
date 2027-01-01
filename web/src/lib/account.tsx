@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type InputHTMLAttributes, type Ref } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import { api, messageOf } from './api'
 import { Btn, Check, Field, Notice } from './ui'
@@ -30,27 +30,29 @@ export function ProfileForm({ value, save }: { value: Profile; save: (p: Profile
   )
 }
 
-/** A password that is easy to read out: four groups of four, without letters that look alike. */
-export const makePassword = () => [...crypto.getRandomValues(new Uint8Array(16))].map((n, i) => (i && i % 4 === 0 ? '-' : '') + 'abcdefghijkmnpqrstuvwxyz23456789'[n % 32]).join('')
-
-type Hidden = { value: string; onChange: (v: string) => void; show: boolean; onShow: (on: boolean) => void; first?: boolean }
-function Secret({ value, onChange, show, onShow, first, digits }: Hidden & { digits?: boolean }) {
-  return <span className="secret"><input type={show ? 'text' : 'password'} inputMode={digits ? 'numeric' : undefined} autoComplete="new-password" autoCapitalize="none" spellCheck={false} autoFocus={first} data-first={first ? '' : undefined} maxLength={digits ? 10 : 200} value={value} onChange={(e) => onChange(digits ? e.target.value.replace(/\D/g, '') : e.target.value)} />
-    <button type="button" aria-label={show ? 'Hide' : 'Show'} title={show ? 'Hide' : 'Show'} onClick={() => onShow(!show)}>{show ? <EyeOff size={18} /> : <Eye size={18} />}</button></span>
+/** A box for a password or a PIN ("digits"), with an eye to see what was typed. */
+export function Secret({ value, onChange, digits, ...rest }: { value: string; onChange: (v: string) => void; digits?: boolean; ref?: Ref<HTMLInputElement> } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'>) {
+  const [show, setShow] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  // Hidden again when it is sent, so the browser never takes it for ordinary text and offers it to the next person.
+  useEffect(() => {
+    const form = box.current?.closest('form'), hide = () => setShow(false)
+    form?.addEventListener('submit', hide, true)
+    return () => form?.removeEventListener('submit', hide, true)
+  }, [])
+  return <span className="secret" ref={box}><input autoCapitalize="none" spellCheck={false} maxLength={digits ? 10 : 200} {...rest} type={show ? 'text' : 'password'} inputMode={digits ? 'numeric' : undefined} value={value} onChange={(e) => onChange(digits ? e.target.value.replace(/\D/g, '') : e.target.value)} />
+    <button type="button" aria-label={show ? 'Hide' : 'Show'} title={show ? 'Hide' : 'Show'} onMouseDown={(e) => e.preventDefault()} onClick={() => setShow(!show)}>{show ? <EyeOff size={18} /> : <Eye size={18} />}</button></span>
 }
 
 /** A password for someone else. It has to be told to them, so it can be shown. */
 export function GivePassword({ value, onChange, keep, onKeep, first }: { value: string; onChange: (v: string) => void; keep: boolean; onKeep: (v: boolean) => void; first?: boolean }) {
-  const [show, setShow] = useState(false)
   return <>
-    <Field label="Password for the office" help="At least 12 characters. A few random words work well."><Secret value={value} onChange={onChange} show={show} onShow={setShow} first={first} /></Field>
-    <div><Btn size="small" onClick={() => { onChange(makePassword()); setShow(true) }}>Make one for me</Btn></div>
+    <Field label="Password for the office" help="At least 12 characters. A few random words work well."><Secret autoComplete="new-password" autoFocus={first} data-first={first ? '' : undefined} value={value} onChange={onChange} /></Field>
     <Check checked={!keep} onChange={(on) => onKeep(!on)}>They choose their own password the first time they sign in with this one.</Check>
   </>
 }
 export function GivePin({ value, onChange, first, label = 'Till PIN', help = '6 to 10 digits, not 123456. They can change it at the till.' }: { value: string; onChange: (v: string) => void; first?: boolean; label?: string; help?: string }) {
-  const [show, setShow] = useState(false)
-  return <Field label={label} help={help}><Secret digits value={value} onChange={onChange} show={show} onShow={setShow} first={first} /></Field>
+  return <Field label={label} help={help}><Secret digits autoComplete="new-password" autoFocus={first} data-first={first ? '' : undefined} value={value} onChange={onChange} /></Field>
 }
 
 export function ChangePassword({ onDone }: { onDone: () => unknown }) {
@@ -66,9 +68,9 @@ export function ChangePassword({ onDone }: { onDone: () => unknown }) {
       setBusy(true); setError('')
       try { await api('/auth/password', { body: { current, next } }); setCurrent(''); setNext(''); setAgain(''); await onDone() } catch (x) { setError(messageOf(x)) } finally { setBusy(false) }
     }}>
-      <Field label="Current password"><input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} /></Field>
-      <Field label="New password" help="At least 12 characters. A few random words work well."><input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} /></Field>
-      <Field label="New password again"><input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></Field>
+      <Field label="Current password"><Secret autoComplete="current-password" value={current} onChange={setCurrent} /></Field>
+      <Field label="New password" help="At least 12 characters. A few random words work well."><Secret autoComplete="new-password" value={next} onChange={setNext} /></Field>
+      <Field label="New password again"><Secret autoComplete="new-password" value={again} onChange={setAgain} /></Field>
       {error && <Notice kind="bad">{error}</Notice>}
       <div><Btn look="primary" type="submit" busy={busy} disabled={!current || !next || !again}>Change password</Btn></div>
     </form>

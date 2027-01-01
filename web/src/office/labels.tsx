@@ -39,7 +39,7 @@ export const howMany = (items: LabelItem[]) => (items.every((i) => i.n === 1) ? 
 
 /** Barcode labels, or one label for each single piece with that piece's own EPC on it. */
 export function LabelDialog({ items, flagged, onClose }: { items: LabelItem[]; flagged: boolean; onClose: () => void }) {
-  const { store, can } = useSession()
+  const { store, can, today } = useSession()
   const [list, setList] = useState(items)
   const [old, setOld] = useState<'' | '39'>('')
   const [each, setEach] = useState<'' | 'epc'>('')
@@ -51,14 +51,15 @@ export function LabelDialog({ items, flagged, onClose }: { items: LabelItem[]; f
   const total = list.reduce((s, i) => s + (each ? i.epcs : i.n ?? 0), 0)
   const label = (i: LabelItem, key: string, epc?: string) => <div key={key} className="label-tag"><strong>{itemName(i)}</strong><Barcode value={i.barcode ?? i.sku} paper={roll ? 47 : 60} old={old === '39'} /><span className="no">{i.barcode ?? i.sku}</span>{i.barcode && i.barcode !== i.sku && <span>{i.sku}</span>}{epc && <span className="epc">EPC {epc}</span>}{price && <b>{rs(i.price)}</b>}</div>
   const go = async () => {
-    if (!each) { print(<div className={sheet}>{list.flatMap((i) => Array.from({ length: i.n ?? 0 }, (_, k) => label(i, i.id + k)))}</div>); return }
+    const name = list.length === 1 ? `Labels ${list[0].sku}` : `Labels ${today}`
+    if (!each) { print(name, <div className={sheet}>{list.flatMap((i) => Array.from({ length: i.n ?? 0 }, (_, k) => label(i, i.id + k)))}</div>); return }
     const out = []
     for (const i of list.filter((x) => x.epcs > 0))
       for (let page = 0; page * 200 < i.epcs; page++) {
         const d = await api<{ rows: { epc: string; status: string }[] }>('/rfid/tags' + query({ variantId: i.id, storeId: store, status: 'in-stock', page }))
         out.push(...d.rows.map((t) => label(i, t.epc, t.epc)))
       }
-    print(<div className={sheet}>{out}</div>)
+    print(name, <div className={sheet}>{out}</div>)
   }
   return (
     <Modal title="Print labels" width={600} onClose={onClose} footer={<><span className="grow muted">{plural(total, 'label')}, {roll ? 50 : 64} × 28 mm</span><Btn onClick={onClose}>Close</Btn><Btn look="primary" icon={<Printer size={17} />} disabled={total === 0 || total > TOO_MANY} onClick={() => run(go)}>Print</Btn></>}>

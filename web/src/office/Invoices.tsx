@@ -58,11 +58,11 @@ export default function Invoices() {
     if (!rows.length) throw new Error('Select the invoices first.')
     const sheets = []
     for (const r of rows) sheets.push(await one(r.id))
-    print(<>{sheets}</>)
+    print(rows.length === 1 ? rows[0].receiptNo : `Invoices ${today}`, <>{sheets}</>)
   }
   const receivables = async () => {
     const rows = await allRows<Row>('/invoices' + query({ show: 'open', sort: 'last', storeId: store }))
-    print(<ListSheet title={`${business}: Receivables`} sub={`${day(today)}. ${plural(rows.length, 'open invoice')}.`} rows={rows} cols={[['Name', (r) => [r.customer?.firstName, r.customer?.lastName].filter(Boolean).join(' ') || r.customer?.company], ['Acct. No.', (r) => r.customer?.accountNo], ['Invoice No.', (r) => r.receiptNo], ['Date', (r) => day(r.date.slice(0, 10))], ['Total', (r) => money(r.total), true], ['Balance', (r) => money(r.balance), true]]}
+    print(`Receivables ${today}`, <ListSheet title={`${business}: Receivables`} sub={`${day(today)}. ${plural(rows.length, 'open invoice')}.`} rows={rows} cols={[['Name', (r) => [r.customer?.firstName, r.customer?.lastName].filter(Boolean).join(' ') || r.customer?.company], ['Acct. No.', (r) => r.customer?.accountNo], ['Invoice No.', (r) => r.receiptNo], ['Date', (r) => day(r.date.slice(0, 10))], ['Total', (r) => money(r.total), true], ['Balance', (r) => money(r.balance), true]]}
       foot={<tr><td colSpan={5}>Total owed</td><td className="n">{rs(rows.reduce((n, r) => n + r.balance, 0))}</td></tr>} />)
   }
   const csv = async () => { const rows = await allRows<Row>(s.path, 50_000); saveCsv('invoices.csv', ['Invoice No', 'Date', 'First Name', 'Last Name', 'Company', 'Acct No', 'Total', 'Balance', 'Penalty', 'Discounted', 'Sold By', 'Last Paid', 'Last Amount', 'Tax 1', 'Tax 2'], rows.map((r) => [r.receiptNo, r.date.slice(0, 10), r.customer?.firstName, r.customer?.lastName, r.customer?.company, r.customer?.accountNo, r.total / 100, r.balance / 100, r.penalty / 100, r.discount / 100, r.soldBy, r.lastPaid?.slice(0, 10), r.lastPaidAmount / 100, r.tax1 / 100, r.tax2 / 100])) }
@@ -70,7 +70,7 @@ export default function Invoices() {
   return (
     <RecordWindow title="INVOICES" sub={tab !== 'browse' && here && `${here.receiptNo}${full ? `, ${full.customer.name}` : ''}`} tabs={[['browse', 'Browse'], ['detail', 'Detail', !here], ['payment', 'Payment', !here]]} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go: s.setAt }} tools={[
       CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
-      { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Current invoice', () => void run(async () => { if (!here) throw new Error('Click an invoice first.'); print(await one(here.id)) })], ['The selected invoices', () => void run(flagged)], ['Account statements', () => setOpen('statement')], ['Receivables', () => void run(receivables)], ['Save the list as a file (CSV)', () => void run(csv)]] },
+      { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [['Current invoice', () => void run(async () => { if (!here) throw new Error('Click an invoice first.'); print(here.receiptNo, await one(here.id)) })], ['The selected invoices', () => void run(flagged)], ['Account statements', () => setOpen('statement')], ['Receivables', () => void run(receivables)], ['Save the list as a file (CSV)', () => void run(csv)]] },
       can('void') && { text: 'Delete', icon: <Trash2 size={19} />, off: !mayDelete, act: () => void ticksSaved().then(() => setOpen('delete')), title: 'Delete the selected invoices' },
       common.flags, common.find, common.sort, common.split,
       { text: 'Stat', icon: <ChartPie size={19} />, act: () => setOpen('stat'), title: 'How much is owed, and for how long' },
@@ -81,7 +81,7 @@ export default function Invoices() {
         foot={<span>Still owed <b className="num">{rs(s.rows.info?.owed ?? 0)}</b></span>} />
         : <div className="record">{error && <Notice kind="bad">{error}</Notice>}
           {!full ? !error && <div className="loading" /> : tab === 'detail'
-            ? <Detail x={full} onPrint={() => print(<InvoiceSheet x={full} />)} onDelete={mayDelete ? () => setOpen('delete') : undefined} onRefund={can('money') && !full.voided ? () => setOpen('refund') : undefined} />
+            ? <Detail x={full} onPrint={() => print(full.receiptNo, <InvoiceSheet x={full} />)} onDelete={mayDelete ? () => setOpen('delete') : undefined} onRefund={can('money') && !full.voided ? () => setOpen('refund') : undefined} />
             : <Payment key={full.id + full.balance} x={full} may={can('money')} onDone={changed} onCharge={() => setOpen('penalty')} />}</div>}
 
       {open === 'statement' && <StatementDialog customer={tab !== 'browse' && full ? full.customer : undefined} onPrint={print} onClose={() => setOpen(null)} />}

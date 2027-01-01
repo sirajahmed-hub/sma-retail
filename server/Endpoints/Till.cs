@@ -6,7 +6,8 @@ using SmaRetail.Services;
 
 namespace SmaRetail.Endpoints;
 
-public record EnrolBody(string Code);
+/// <summary>A set-up code, and the till it was typed for when someone chose one from the list.</summary>
+public record EnrolBody(string Code, Guid? TillId = null);
 public record TillSignInBody(string StaffCode, string Pin);
 public record OwnPinBody(string Current, string Next);
 public record ApproveBody(string StaffCode, string Pin, string Permission);
@@ -31,6 +32,9 @@ public static class TillEndpoints
             var now = clock.GetUtcNow().UtcDateTime;
             var t = await db.Tills.FirstOrDefaultAsync(t => t.EnrolCodeHash == hash && t.EnrolCodeExpires > now && !t.Retired)
                 ?? throw new Refuse("till.code", "That code is not right or has expired. Ask for a new one in Admin, Tills.", 401);
+            // Both are checked before the code is used up, so it still works where it belongs.
+            if (b.TillId is { } chosen && chosen != t.Id) throw new Refuse("till.othercode", $"That is the code of {t.Name}. Type the code of the till you chose.", 409);
+            await NeedOpenStore(db, t);
             var others = TillKeys.Kept(ctx, me, t.Id);
             TillKeys.Write(ctx, [TillKeys.Make(t, now), .. others]); // an earlier device for this till stops working here
             await audit.Write("till.enrolled", t.Name, "", t.StoreId);
@@ -52,6 +56,7 @@ public static class TillEndpoints
         {
             var u = await ByPin(db, me, signIn, b.StaffCode, b.Pin, "PIN");
             if (!u.Role!.PermissionSet().Contains(Perm.Sell)) throw new Refuse("auth.denied", "Your role does not allow selling.", 403);
+            await NeedOpenStore(db, me.Till!);
             await signIn.Start(ctx, u, "till", me.Till);
             return new { u.Id, u.FullName, u.StaffCode, Perms = u.Role.PermissionSet(), OfflineHours = await settings.Number("till.offlineHours") };
         }).TillDevice().RequireRateLimiting("signin").WithMetadata(new OwnTransaction());
@@ -306,11 +311,18 @@ public static class TillEndpoints
 
     private static T Read<T>(TillEvent e) => e.Data.Deserialize<T>(Json) ?? throw new JsonException();
 
+    /// <summary>Nobody starts to sell in a store that is switched off. Sales that a till there still has to send are taken.</summary>
+    private static async Task NeedOpenStore(Db db, Till t)
+    {
+        var s = await db.Stores.Where(s => s.Id == t.StoreId).Select(s => new { s.Name, s.Active }).FirstAsync();
+        if (!s.Active) throw new Refuse("store.off", $"{t.Name} belongs to {s.Name}, and that store is switched off.", 403);
+    }
+
     private static async Task<User> ByPin(Db db, Current me, SignInService signIn, string? staffCode, string? pin, string how)
     {
         var code = (staffCode ?? "").Trim();
         var storeId = me.Till!.StoreId;
-        var u = await signIn.Check(await db.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.StaffCode == code), pin ?? "", x => x.PinHash, how);
+        var u = await signIn.Check(await db.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.StaffCode == code && u.RemovedAt == null), pin ?? "", x => x.PinHash, how);
         // Said only once the PIN is right, so a till never tells a stranger who works where.
         if (u.StoreId is { } own && own != storeId)
         {

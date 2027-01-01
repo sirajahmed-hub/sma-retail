@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { LogOut } from 'lucide-react'
-import { ChangePassword, ProfileForm, usesOffice, type Profile } from '../lib/account'
+import { ChangePassword, ProfileForm, Secret, usesOffice, type Profile } from '../lib/account'
 import { messageOf, useApi } from '../lib/api'
 import { Btn, Field, Modal, Notice, Seg, useToast } from '../lib/ui'
 import { setTheme, theme, type Theme } from '../lib/theme'
@@ -39,7 +39,7 @@ function ChangePin() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const say = useToast()
-  const box = (key: keyof typeof f) => <input type="password" inputMode="numeric" autoComplete="off" maxLength={10} value={f[key]} onChange={(e) => set({ ...f, [key]: e.target.value.replace(/\D/g, '') })} />
+  const box = (key: keyof typeof f) => <Secret digits autoComplete="off" value={f[key]} onChange={(v) => set({ ...f, [key]: v })} />
   return (
     <form className="stack" onSubmit={async (e) => {
       e.preventDefault()

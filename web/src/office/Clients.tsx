@@ -55,7 +55,7 @@ export default function Clients() { return <Parties /> }
 export function Suppliers() { return <Parties supplier /> }
 
 function Parties({ supplier }: { supplier?: boolean }) {
-  const { can, business } = useSession()
+  const { can, business, today } = useSession()
   const [params] = useSearchParams()
   const may = can(supplier ? 'purchasing' : 'customers')
   const sheet = useMemo(() => (supplier ? SUPPLIERS : CLIENTS)(may), [supplier, may])
@@ -77,7 +77,7 @@ function Parties({ supplier }: { supplier?: boolean }) {
   const save = async () => { if (await rec.save((now, before, id) => api(`${path}/${id}`, { method: 'PUT', body: clientChanges(now, before) }))) { say('Saved'); s.reload(); newTypes() } }
   /** The flagged ones, or everything found when none is flagged. */
   const chosen = async () => { const f = await allRows<Party>(sheet.path + query({ show: 'flagged', sort: s.order.sort })); return f.length ? f : allRows<Party>(s.path) }
-  const list = async () => { const rows = await allRows<Party>(s.path); print(<ListSheet title={`${business}: ${supplier ? 'Suppliers' : 'Clients'}`} sub={plural(rows.length, what)} rows={rows} cols={[
+  const list = async () => { const rows = await allRows<Party>(s.path); print(`${supplier ? 'Suppliers' : 'Clients'} ${today}`, <ListSheet title={`${business}: ${supplier ? 'Suppliers' : 'Clients'}`} sub={plural(rows.length, what)} rows={rows} cols={[
     ['Company', (r) => r.company], ['Name', (r) => [r.firstName, r.lastName].filter(Boolean).join(' ')], ['Phone', (r) => r.phone || r.mobile], ['City', (r) => r.city], ['Acct. No.', (r) => r.accountNo], [supplier ? 'You owe' : 'Balance', (r) => money((supplier ? r.owed : r.balance) ?? 0), true]]} />) }
   const csv = async () => {
     const rows = await allRows<Party>(s.path, 50_000)
@@ -90,7 +90,7 @@ function Parties({ supplier }: { supplier?: boolean }) {
     <RecordWindow title={supplier ? 'SUPPLIERS' : 'CLIENTS'} sub={tab !== 'browse' && rec.data?.name} tabs={tabs} tab={tab} onTab={setTab} nav={{ at: s.at, total: s.rows.total, go }} tools={[
       CloseTool(tab === 'browse' ? undefined : () => setTab('browse')),
       { text: 'Print', icon: <Printer size={19} />, off: !s.rows.total, menu: [
-        [`This ${what}`, () => !here ? chooseFirst() : void run(async () => { const f = await api<Full>(`${path}/${here.id}`); print(<PartySheet p={f} business={business} supplier={supplier} />) })], [`The ${what} list`, () => void run(list)], ['Address labels', () => setOpen('labels')], ['An envelope', () => !here ? chooseFirst() : print(<div className="envelope"><small>{business}</small><address>{postal(here).map((l, i) => <div key={i}>{l}</div>)}</address></div>)],
+        [`This ${what}`, () => !here ? chooseFirst() : void run(async () => { const f = await api<Full>(`${path}/${here.id}`); print(f.name, <PartySheet p={f} business={business} supplier={supplier} />) })], [`The ${what} list`, () => void run(list)], ['Address labels', () => setOpen('labels')], ['An envelope', () => !here ? chooseFirst() : print(`Envelope ${here.name}`, <div className="envelope"><small>{business}</small><address>{postal(here).map((l, i) => <div key={i}>{l}</div>)}</address></div>)],
         ...(supplier ? [] : [['Account statements', () => setOpen('statement')] as [string, () => void]]), ['Save the list as a file (CSV)', () => void run(csv)]] },
       common.flags, common.find, common.sort, common.split,
       may && { text: 'New', icon: <Plus size={19} />, act: () => setOpen('new') },
@@ -138,13 +138,13 @@ function PartySheet({ p, business, supplier }: { p: Full; business: string; supp
   return <div className="sheet-print"><h1>{p.name}</h1><p>{business}</p><table><tbody>{rows.filter(([, v]) => v).map(([k, v]) => <tr key={k}><th style={{ width: 130, textAlign: 'left', verticalAlign: 'top' }}>{k}</th><td style={{ whiteSpace: 'pre-line' }}>{v}</td></tr>)}</tbody></table></div>
 }
 
-function MailLabels({ get, what, onPrint, onClose }: { get: () => Promise<Party[]>; what: string; onPrint: (x: React.ReactNode) => void; onClose: () => void }) {
+function MailLabels({ get, what, onPrint, onClose }: { get: () => Promise<Party[]>; what: string; onPrint: (name: string, x: React.ReactNode) => void; onClose: () => void }) {
   const [kind, setKind] = useState<'mail' | 'ship'>('mail')
   const [n, setN] = useState<number | null>(1)
   return (
     <FormModal title="Labels" action="Print" width={440} disabled={!n || n > 20} onClose={onClose} save={async () => {
       const rows = await get()
-      onPrint(<div className="mail-labels">{rows.flatMap((r) => Array.from({ length: n! }, (_, k) => <div key={r.id + k}>{(kind === 'ship' && r.shipTo ? r.shipTo.split('\n') : postal(r)).map((l, i) => <div key={i}>{l}</div>)}</div>))}</div>)
+      onPrint('Address labels', <div className="mail-labels">{rows.flatMap((r) => Array.from({ length: n! }, (_, k) => <div key={r.id + k}>{(kind === 'ship' && r.shipTo ? r.shipTo.split('\n') : postal(r)).map((l, i) => <div key={i}>{l}</div>)}</div>))}</div>)
     }}>
       <p className="muted">Prints the selected {what}s. When none is selected, everyone in the list is printed. Each label is 66 × 34 mm.</p>
       {what === 'client' && <Seg label="Kind of label" value={kind} onChange={setKind} options={[['mail', 'Mailing labels'], ['ship', 'Shipping labels']]} />}

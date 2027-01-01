@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import { createPortal, flushSync } from 'react-dom'
 import { CircleAlert, CircleCheck, Info, Search, TriangleAlert, X } from 'lucide-react'
 import { messageOf, useApi, query } from './api'
-import { count, money, pageNumbers, parseMoney, parsePercent, parseQty, plural, qty as showQty } from './format'
+import { count, fileName, money, pageNumbers, parseMoney, parsePercent, parseQty, plural, qty as showQty } from './format'
 
 // ---------- buttons ----------
 
@@ -303,17 +303,32 @@ export function Pager({ page, total, what, onPage, note }: { page: number; total
 
 // ---------- printing ----------
 
-/** Prints one thing (a receipt or labels) instead of the whole page. */
+/** While something is printed the page is called after it, because the browser saves a PDF under the name of the page. Gives back how to undo it. */
+function called(name: string) {
+  const before = document.title
+  document.title = fileName(name) || before
+  return () => { document.title = before }
+}
+/** Prints the page as it is. "name" is what the file is called when it is saved as a PDF. */
+export function printPage(name: string) {
+  const undo = called(name)
+  window.addEventListener('afterprint', undo, { once: true })
+  window.print()
+}
+
+/** Prints one thing (a receipt or labels) instead of the whole page. Its name, such as the receipt number, is what a saved PDF is called. */
 export function usePrint() {
-  const [what, set] = useState<ReactNode>(null)
+  const [sheet, set] = useState<{ name: string; what: ReactNode } | null>(null)
   useEffect(() => {
-    if (!what) return
+    if (!sheet) return
     document.body.classList.add('printing')
+    let undo = () => {}
     const done = () => { document.body.classList.remove('printing'); set(null) }
     window.addEventListener('afterprint', done, { once: true })
-    const t = setTimeout(() => window.print(), 60)
-    return () => { clearTimeout(t); window.removeEventListener('afterprint', done); document.body.classList.remove('printing') }
-  }, [what])
+    const t = setTimeout(() => { undo = called(sheet.name); window.print() }, 60) // named at the last moment, as the till also names its page
+    return () => { clearTimeout(t); window.removeEventListener('afterprint', done); document.body.classList.remove('printing'); undo() }
+  }, [sheet])
   const root = document.getElementById('root')
-  return { print: set, paper: what && root ? createPortal(<div className="paper">{what}</div>, root) : null }
+  const print = useCallback((name: string, what: ReactNode) => set({ name, what }), [])
+  return { print, paper: sheet && root ? createPortal(<div className="paper">{sheet.what}</div>, root) : null }
 }

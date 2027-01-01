@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Copy, KeyRound, ShieldCheck, ShieldOff } from 'lucide-react'
-import { ChangePassword, ProfileForm, type Profile } from '../lib/account'
+import { ChangePassword, ProfileForm, Secret, type Profile } from '../lib/account'
 import { api, messageOf } from '../lib/api'
 import { Qr } from '../lib/qr'
 import { Btn, Field, FormModal, Notice, Tag, useToast } from '../lib/ui'
@@ -25,7 +25,7 @@ export function TwoFactorSetup({ onDone }: { onDone: () => unknown }) {
   )
   if (!start) return (
     <form className="stack" onSubmit={(e) => { e.preventDefault(); void run(async () => setStart(await api('/auth/2fa/start', { body: { password } }))) }}>
-      <Field label="Your password"><input type="password" autoComplete="current-password" autoFocus data-first value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+      <Field label="Your password"><Secret autoComplete="current-password" autoFocus data-first="" value={password} onChange={setPassword} /></Field>
       {error && <Notice kind="bad">{error}</Notice>}
       <div><Btn look="primary" type="submit" busy={busy} disabled={!password}>Continue</Btn></div>
     </form>
@@ -80,8 +80,8 @@ function PinDialog({ onClose, onDone }: { onClose: () => void; onDone: () => unk
   const say = useToast()
   return (
     <FormModal title="Till PIN" width={400} onClose={onClose} disabled={pin.length < 6 || !password} save={async () => { await api('/auth/pin', { body: { pin, password } }); say('PIN saved'); await onDone() }}>
-      <Field label="New PIN" help="6 to 10 digits. Not 123456 or a date."><input type="password" inputMode="numeric" autoComplete="off" autoFocus data-first maxLength={10} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} /></Field>
-      <Field label="Your password"><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+      <Field label="New PIN" help="6 to 10 digits. Not 123456 or a date."><Secret digits autoComplete="off" autoFocus data-first="" value={pin} onChange={setPin} /></Field>
+      <Field label="Your password"><Secret autoComplete="current-password" value={password} onChange={setPassword} /></Field>
     </FormModal>
   )
 }
@@ -90,7 +90,7 @@ function OffDialog({ onClose, onDone }: { onClose: () => void; onDone: () => unk
   return (
     <FormModal title="Turn off two-step sign-in" action="Turn off" look="danger" width={420} onClose={onClose} disabled={!password} save={async () => { await api('/auth/2fa/off', { body: { password } }); await onDone() }}>
       <p>Anyone with your password could then sign in as you.</p>
-      <Field label="Your password"><input type="password" autoComplete="current-password" autoFocus data-first value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+      <Field label="Your password"><Secret autoComplete="current-password" autoFocus data-first="" value={password} onChange={setPassword} /></Field>
     </FormModal>
   )
 }

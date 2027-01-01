@@ -356,12 +356,43 @@ public class SecurityTests(Shop shop)
     }
 
     [Fact]
+    public async Task A_setup_code_opens_only_the_till_that_was_chosen_and_never_one_in_a_closed_store()
+    {
+        var owner = await shop.OwnerNow();
+        var (a, b) = (await NewTill(shop.Lahore), await NewTill(shop.Islamabad));
+        var web = shop.NewBrowser();
+        // The code of one till typed for another is refused, and is not used up.
+        var wrong = await web.Post("/till/enrol", new { code = b.Code, tillId = a.Id });
+        wrong.Is(409, "till.othercode");
+        (await web.Get("/till/choices")).Is(401, "till.unknown");
+        (await web.Post("/till/enrol", new { code = a.Code, tillId = a.Id })).Ok();
+        (await web.Post("/till/enrol", new { code = b.Code, tillId = b.Id })).Ok();
+
+        // A store of its own that is then switched off: its tills cannot be set up, and nobody signs in there.
+        object Store(bool active) => new { code = "SHUT", name = "Closed branch", timeZone = "Asia/Karachi", currency = "Rs", pricesIncludeTax = true, cashRounding = 100, active };
+        var store = (Guid)(await owner.Post("/admin/stores", Store(true))).Ok()["id"]!;
+        var (c, d) = (await NewTill(store), await NewTill(store));
+        var who = await shop.TillPerson("Cashier", store);
+        (await web.Post("/till/enrol", new { code = c.Code, tillId = c.Id })).Ok();
+        (await owner.Put($"/admin/stores/{store}", Store(false))).Ok();
+        (await web.Post("/till/enrol", new { code = d.Code, tillId = d.Id })).Is(403, "store.off");
+        (await web.Post("/till/enrol", new { code = d.Code })).Is(403, "store.off");
+        Task<Answer> In() => web.Send(HttpMethod.Post, "/till/signin", new { staffCode = who.StaffCode, pin = who.Pin }, As(c.Id));
+        (await In()).Is(403, "store.off");
+        // Switched on again, both work.
+        (await owner.Put($"/admin/stores/{store}", Store(true))).Ok();
+        (await In()).Ok();
+        (await web.Post("/till/enrol", new { code = d.Code, tillId = d.Id })).Ok();
+        (await owner.Put($"/admin/stores/{store}", Store(false))).Ok(); // leaves the other tests their two stores
+    }
+
+    [Fact]
     public async Task A_blocked_till_stops_at_once_and_a_setup_code_works_once()
     {
         var t = await shop.OpenTill();
         var owner = await shop.OwnerNow();
         (await owner.Post($"/admin/tills/{t.Id}/block")).Ok();
-        (await t.Http.Get("/till/data")).Is(401, "till.unknown");
+        (await t.Http.Get("/till/sales")).Is(401, "till.unknown");
         (await t.Http.Post("/till/sync", new { events = new[] { new { type = "cash", data = new { } } } })).Is(401, "till.unknown");
         var code = (string)(await owner.Post($"/admin/tills/{t.Id}/code")).Ok()["code"]!;
         (await shop.NewBrowser().Post("/till/enrol", new { code })).Ok();
@@ -401,6 +432,76 @@ public class SecurityTests(Shop shop)
         var idle = await shop.Office("Manager");
         shop.Clock.Forward(TimeSpan.FromMinutes(31));
         (await idle.Http.Get("/products")).Is(401, "auth.required");
+    }
+
+    [Fact]
+    public async Task Someone_disabled_can_come_back_and_someone_removed_cannot()
+    {
+        var owner = await shop.OwnerNow();
+        var p = await shop.Office("Manager");
+        var code = (string)(await owner.Get("/admin/users?q=" + p.UserName)).Ok()["rows"]![0]!["staffCode"]!;
+        Task<Answer> In(string password) => shop.NewBrowser().Post("/auth/signin", new { userName = p.UserName, password });
+
+        // Disabled: signed out at once, and nobody gets in until they are let in again.
+        (await owner.Post($"/admin/users/{p.Id}/active", new { active = false })).Ok();
+        (await p.Http.Get("/products")).Is(401, "auth.required");
+        (await In(p.Password)).Is(401, "auth.failed");
+        Assert.False((bool)(await owner.Get("/admin/users?q=" + p.UserName)).Ok()["rows"]![0]!["active"]!);
+        (await owner.Post($"/admin/users/{p.Id}/active", new { active = true })).Ok();
+        (await In(p.Password)).Ok();
+
+        // Nobody does this to themselves, and nobody without the right to manage staff does it at all.
+        var self = (Guid)(await owner.Get("/admin/users?q=theowner")).Ok()["rows"].AsArray().First(u => (string)u!["userName"]! == "theowner")!["id"]!;
+        (await owner.Post($"/admin/users/{self}/active", new { active = false })).Is(400, "staff.self");
+        (await owner.Delete($"/admin/users/{self}")).Is(400, "staff.self");
+        var stranger = await shop.Office("Manager");
+        (await stranger.Http.Post($"/admin/users/{p.Id}/active", new { active = false })).Is(403, "auth.denied");
+        (await stranger.Http.Delete($"/admin/users/{p.Id}")).Is(403, "auth.denied");
+
+        // Removed: gone from the list with nothing left to sign in with, but the name stays for receipts and records.
+        (await owner.Delete($"/admin/users/{p.Id}")).Ok();
+        (await In(p.Password)).Is(401, "auth.failed");
+        Assert.Equal(0, (int)(await owner.Get("/admin/users?q=" + p.UserName)).Ok()["total"]!);
+        Assert.Equal(1, await shop.Query<int>("SELECT COUNT(*) FROM Users WHERE Id = @id AND FullName <> '' AND PasswordHash = '' AND PinHash IS NULL AND TotpSecret IS NULL AND Phone = '' AND Active = 0", ("@id", p.Id)));
+        (await owner.Post($"/admin/users/{p.Id}/active", new { active = true })).Is(404, "not.found");
+        (await owner.Post($"/admin/users/{p.Id}/password", new { password = Shop.NewPassword(), keep = true })).Is(404, "not.found");
+
+        // The user name and the staff number are free for someone new, who signs in as themselves.
+        var fresh = Shop.NewPassword();
+        var next = (Guid)(await owner.Post("/admin/users", new { userName = p.UserName, fullName = "Someone New", staffCode = code, roleId = shop.Roles["Manager"], storeId = shop.Lahore, active = true, password = fresh, keep = true })).Ok()["id"]!;
+        Assert.NotEqual(p.Id, next);
+        (await In(p.Password)).Is(401, "auth.failed");
+        (await In(fresh)).Ok();
+    }
+
+    [Fact]
+    public async Task A_removed_cashier_cannot_use_the_till_and_their_receipts_keep_their_name()
+    {
+        var owner = await shop.OwnerNow();
+        var t = await shop.OpenTill();
+        var item = await shop.Product();
+        async Task<(string Name, string Code)> Who() { var u = (await owner.Get("/admin/users?size=200")).Ok()["rows"].AsArray().First(u => (Guid)u!["id"]! == t.Cashier)!; return ((string)u["fullName"]!, (string)u["staffCode"]!); }
+        var who = await Who();
+        var sold = t.Sale([(item, 1000, 11800, 1800)]);
+        Assert.Equal("done", (string?)(await t.Sync("sale", sold))["status"]);
+
+        (await owner.Delete($"/admin/users/{t.Cashier}")).Ok();
+        (await t.Http.Get("/till/sales")).Is(401, "auth.required");
+        Assert.Equal(who.Name, (string)(await owner.Get("/sales?from=2020-01-01&to=2020-01-02&q=" + (string)sold["receiptNo"]!)).Ok()["rows"]![0]!["cashier"]!);
+
+        // A sale they made while the till was offline is not lost. It comes in with the next cashier, marked for someone to look at.
+        var late = t.Sale([(item, 1000, 11800, 1800)], offline: true);
+        var next = await shop.TillPerson("Cashier", shop.Lahore);
+        (await t.Http.Post("/till/signin", new { staffCode = next.StaffCode, pin = next.Pin })).Ok();
+        Assert.Equal("done", (string?)(await t.Sync("sale", late))["status"]);
+        Assert.Contains("staff", (string)(await owner.Get("/sales?from=2020-01-01&to=2020-01-02&q=" + (string)late["receiptNo"]!)).Ok()["rows"]![0]!["flags"]!);
+
+        // Removed people take no place among the cashiers.
+        var before = (int)(await owner.Get("/admin/users")).Ok()["cashiers"]!;
+        var again = await shop.TillPerson("Cashier", shop.Lahore);
+        Assert.Equal(before + 1, (int)(await owner.Get("/admin/users")).Ok()["cashiers"]!);
+        (await owner.Delete($"/admin/users/{again.Id}")).Ok();
+        Assert.Equal(before, (int)(await owner.Get("/admin/users")).Ok()["cashiers"]!);
     }
 
     [Fact]

@@ -307,10 +307,10 @@ export class Till {
     return true
   }
 
-  /** Uses a set-up code. True means it was for another till than this one, and the page must start again. */
-  async enrol(code: string): Promise<boolean> {
+  /** Uses a set-up code, for the till that was chosen if there was one: the code of another till is refused. True means it was for another till than this one, and the page must start again. */
+  async enrol(code: string, tillId?: string): Promise<boolean> {
     await this.allSent()
-    const t = await api<{ id: string }>('/till/enrol', { body: { code } })
+    const t = await api<{ id: string }>('/till/enrol', { body: { code, tillId } })
     if (this.here && this.here !== t.id) { await openNext(t.id); return true }
     this.become(t.id)
     this.versions = { catalog: 0, stock: 0 }
@@ -330,7 +330,7 @@ export class Till {
     } catch (e) {
       if (!(e instanceof Offline)) {
         // The server said no, so this person must not get in by unplugging the network.
-        if (e instanceof ApiError && (e.code === 'auth.failed' || e.code === 'auth.denied')) await forget(staffCode)
+        if (e instanceof ApiError && (e.code === 'auth.failed' || e.code === 'auth.denied' || e.code === 'store.off')) await forget(staffCode)
         throw e
       }
       this.set({ online: false })

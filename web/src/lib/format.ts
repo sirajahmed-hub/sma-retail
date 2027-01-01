@@ -42,6 +42,8 @@ export const time = (iso: string, zone?: string) => new Date(iso).toLocaleTimeSt
 /** A plain calendar date such as 2026-12-18, with no time zone involved. */
 export const day = (d: string, long = false) =>
   new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...(long ? { weekday: 'long', year: 'numeric' } : { year: 'numeric' }) })
+/** A name Windows takes for a file: without the signs it refuses. */
+export const fileName = (name: string) => name.replace(/[\\/:*?"<>|\s]+/g, ' ').trim().replace(/\.+$/, '').slice(0, 120)
 /** Today's date on the store's own clock. */
 export const dateIn = (zone: string, at = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
 export const addDays = (d: string, n: number) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }

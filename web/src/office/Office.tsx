@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate, usePathname } from '../lib/nav'
-import { Boxes, ChartColumn, Factory, FileText, HandCoins, House, Keyboard, KeyRound, Menu, Moon, Package, Receipt, RefreshCw, Settings, Store, Sun, Truck, UserRound, Users } from 'lucide-react'
+import { Boxes, ChartColumn, Factory, FileText, HandCoins, House, Keyboard, KeyRound, Menu, Moon, Package, Receipt, RefreshCw, Settings, Store, Sun, Truck, UserRound, UserRoundCog, Users } from 'lucide-react'
 import { api, messageOf, Offline } from '../lib/api'
 import { Door as Frame } from '../lib/door'
 import { turn } from '../lib/keys'
@@ -11,7 +11,7 @@ import { Btn, Check, Field, Modal, Notice, PercentBox, useToast } from '../lib/u
 import { SessionProvider, useSession, ZoneField, type AppState } from './session'
 import { CheckStock } from './CheckStock'
 import { Notices } from './Notices'
-import { ChangePassword } from '../lib/account'
+import { ChangePassword, Secret } from '../lib/account'
 import { TwoFactorSetup } from './Account'
 
 const Door = ({ title, sub, wide, children }: { title: string; sub?: string; wide?: boolean; children: ReactNode }) => <Frame title={title} name={sub || undefined} place={sub ? 'Back office' : undefined} wide={wide}>{children}</Frame>
@@ -51,7 +51,7 @@ function SignIn({ business, onDone }: { business: string; onDone: () => Promise<
       }}>
         {!needCode ? <>
           <Field label="User name"><input autoFocus data-first autoComplete="username" autoCapitalize="none" spellCheck={false} value={userName} onChange={(e) => setUserName(e.target.value)} /></Field>
-          <Field label="Password"><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+          <Field label="Password"><Secret autoComplete="current-password" value={password} onChange={setPassword} /></Field>
         </> : <Field label="Code from your phone" help="Lost your phone? Type one of your recovery codes."><input autoFocus data-first autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} style={{ fontSize: '1.4rem', letterSpacing: '.14em', textAlign: 'center' }} /></Field>}
         {error && <Notice kind="bad">{error}</Notice>}
         <Btn look="primary" size="big" block type="submit" busy={busy} disabled={!userName || !password || (needCode && !code)}>Sign in</Btn>
@@ -95,8 +95,8 @@ function Setup({ onDone }: { onDone: () => Promise<void> }) {
         <div className="grid2">
           <Field label="Your name"><input autoComplete="name" value={f.fullName} onChange={(e) => put({ fullName: e.target.value })} /></Field>
           <Field label="User name"><input autoComplete="username" autoCapitalize="none" value={f.userName} onChange={(e) => put({ userName: e.target.value })} /></Field>
-          <Field label="Password" help="At least 12 characters. A few random words work well."><input type="password" autoComplete="new-password" value={f.password} onChange={(e) => put({ password: e.target.value })} /></Field>
-          <Field label="Password again"><input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} /></Field>
+          <Field label="Password" help="At least 12 characters. A few random words work well."><Secret autoComplete="new-password" value={f.password} onChange={(password) => put({ password })} /></Field>
+          <Field label="Password again"><Secret autoComplete="new-password" value={again} onChange={setAgain} /></Field>
         </div>
         {error && <Notice kind="bad">{error}</Notice>}
         <Btn look="primary" size="big" block type="submit" busy={busy}>Set up</Btn>
@@ -145,7 +145,7 @@ function KeysHelp({ pages, onClose }: { pages: string[]; onClose: () => void }) 
 }
 
 function Shell({ children }: { children: ReactNode }) {
-  const { me, business, demo, stores, store, setStore, can, signOut } = useSession()
+  const { me, business, stores, store, setStore, can, signOut } = useSession()
   const [open, setOpen] = useState(false)
   const [look, setLook] = useState(theme)
   const [keys, setKeys] = useState(false)
@@ -169,6 +169,7 @@ function Shell({ children }: { children: ReactNode }) {
     ['/sales', 'Sales', <Receipt size={19} />, can('reports', 'review')],
     ['/money', 'Money', <HandCoins size={19} />, can('money')],
     ['/reports', 'Reports', <ChartColumn size={19} />, can('reports', 'cost')],
+    ['/users', 'Users', <UserRoundCog size={19} />, can('staff')],
     ['/admin', 'Admin', <Settings size={19} />, can('staff', 'settings', 'audit', 'backup')],
   ]
   const mine = links.filter((l) => l[3])
@@ -196,7 +197,6 @@ function Shell({ children }: { children: ReactNode }) {
           <div className="row wrap no-print" style={{ maxWidth: 1240, margin: '0 auto', padding: '14px 28px 0', marginBottom: -8 }}>
             {stores.length > 1 && <><label htmlFor="store" className="label">Showing</label><select id="store" className="input" style={{ width: 'auto', minHeight: 36, padding: '4px 10px' }} value={store} onChange={(e) => setStore(e.target.value)}><option value="">All stores</option>{stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></>}
             {addStore && <Link to="/admin/stores?add=1" className="btn small"><Store size={16} />Add a store</Link>}
-            {demo && <span className="tag warn">Demo data. Do not use for a real shop.</span>}
             <span className="grow" /><Notices />
           </div>
           {children}

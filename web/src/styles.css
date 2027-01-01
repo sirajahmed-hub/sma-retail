@@ -153,6 +153,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.danger { --b: var(--red); --b-on: var(--red-on); --b-line: transparent; --b-ink: #fff; }
 .btn.quiet { border-color: transparent; background: none; box-shadow: none; color: var(--ink-2); padding: 0 12px; }
 .btn.quiet:hover { background: var(--well); color: var(--ink); }
+.btn.red { --b-ink: var(--red-ink); }
+.row-acts { display: flex; gap: 6px; justify-content: flex-end; }
 .btn.small { min-height: 34px; padding: 0 12px; font-size: .9rem; border-radius: 8px; }
 .btn.big { min-height: 56px; font-size: 1.1rem; padding: 0 22px; border-radius: 10px; }
 .btn.icon { width: 42px; padding: 0; }
@@ -310,6 +312,8 @@ dialog.modal::backdrop { background: rgb(0 0 0 / .38); animation: fade .15s; }
 .secret { position: relative; display: block; }
 .secret input { width: 100%; padding-right: 46px; }
 .secret button { position: absolute; inset: 3px 3px 3px auto; width: 38px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--ink-2); cursor: pointer; }
+/* Edge has an eye of its own, which would make two. */
+.secret input::-ms-reveal { display: none; }
 .secret button:hover { background: var(--surface-2); color: var(--ink); }
 .main { overflow-y: auto; min-width: 0; }
 .page { max-width: 1240px; margin: 0 auto; padding: 24px 28px 60px; display: flex; flex-direction: column; gap: 18px; }
@@ -933,11 +937,11 @@ textarea.input { padding-block: 9px; resize: vertical; line-height: 1.45; }
 .good-text { color: var(--green-ink); font-weight: 600; }
 .nowrap { white-space: nowrap; }
 .wrap-text { white-space: normal; max-width: 46ch; }
-/* On a phone the button of each person stays in sight. The staff number and last sign-in are in the window that a tap on the row opens. */
+/* On a phone the staff number, the last sign-in and the buttons of each person are in the window that a tap on the row opens. */
 @media (max-width: 560px) {
   .filters.grow { flex-basis: 100%; }
   .filters.grow .search { max-width: none; }
-  .staff-list .list :is(th, td):is(:nth-child(3), :nth-child(4)) { display: none; }
+  .staff-list .list :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(6)) { display: none; }
   .staff-list .list :is(th, td) { padding-inline: 8px; }
   .staff-list .list :is(th, td):nth-child(5) { padding-inline: 0; }
   .staff-list .list :is(th, td):first-child { padding-left: 14px; }

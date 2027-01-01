@@ -94,6 +94,8 @@ public class User : Entity
     public long TotpLastStep { get; set; }
     public string RecoveryHashes { get; set; } = "";
     public DateTime? LastSignInAt { get; set; }
+    /// <summary>When someone was removed. The row stays, because receipts and records point at it, but nobody can sign in with it, and its user name and staff number are free again.</summary>
+    public DateTime? RemovedAt { get; set; }
 }
 
 public class Session : Entity

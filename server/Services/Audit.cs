@@ -92,7 +92,7 @@ public sealed class SettingsStore(Db db)
         ["stock.low"] = ("10", "Low: tell the admin when fewer than this many are left", "For every item at each store. An item with its own reorder level is also low at that level."),
         ["stock.critical"] = ("3", "Critical: when fewer than this many are left", ""),
         ["stock.high"] = ("500", "High: when there are more than this many", "0 turns this one off."),
-        ["staff.cashiers"] = ("99999", "Most cashiers you can have", "From 1 to 99999. A cashier is anyone who can sell at a till but has no office work. People who are switched off do not count."),
+        ["staff.cashiers"] = ("99999", "Most cashiers you can have", "From 1 to 99999. A cashier is anyone who can sell at a till but has no office work. People who are disabled do not count."),
         ["till.offlineHours"] = ("72", "Hours a cashier can sign in without a connection", "Counted from their last sign-in with a connection."),
         ["till.silentHours"] = ("12", "Warn when a till has not been in touch for this many hours", ""),
         ["pay.card"] = ("on", "Accept card", "on or off"),

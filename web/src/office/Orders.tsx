@@ -76,7 +76,7 @@ export default function Orders() {
   const post = async () => { const id = await save(); if (id) { await api(`/orders/${id}/order`, { method: 'POST' }); say('Order posted. Print it, or tell the supplier.'); changed() } }
   const start = (d: Draft | null) => { setOpen(null); if (d) setEdit(d); else { setShow('open'); setAt(0); changed() } setTab('sheet') }
   const now = edit?.id === null ? 'draft' : here?.status
-  const paperOf = (o: Full) => print(
+  const paperOf = (o: Full) => print(`Purchase order ${o.number}`,
     <div className="sheet-print"><Letterhead header={o.header} business={o.business} store={{ name: o.store.name, address: postal(o.store), phone: o.store.phone, fax: o.store.fax }} />
       <h1>Purchase order {o.number}</h1>
       <div className="two"><address>{o.supplier.name}{o.supplier.contact && `\n${o.supplier.contact}`}{`\n${postal(o.supplier)}`}{o.supplier.phone && `\nTel ${o.supplier.phone}`}{o.supplier.fax && `\nFax ${o.supplier.fax}`}</address><dl><dt>Date</dt><dd>{dateTime(o.createdAt, zone)}</dd>{o.expected && <><dt>Needed by</dt><dd>{day(o.expected)}</dd></>}{o.supplier.accountNo && <><dt>Our account no.</dt><dd>{o.supplier.accountNo}</dd></>}<dt>Deliver to</dt><dd>{o.store.name}</dd></dl></div>
@@ -214,14 +214,14 @@ function Shipment({ order, onClose, onDone }: { order: Full; onClose: () => void
 type Wait = { id: string; number: number; storeId: string; store: string; name: string; company: string; phone: string; orderedAt: string; description: string; sku: string; unitPrice: number; qty: number; paid: boolean; receiptNo: string; note: string; status: string; doneAt: string | null; soldBy: string | null; onHand: number }
 /** The Customer Order Log. */
 function Waiting() {
-  const { store, stores, zone } = useSession()
+  const { store, stores, zone, today } = useSession()
   const [q, setQ] = useState('')
   const [which, setWhich] = useState<'open' | 'all'>('open')
   const { data, loading, error, reload } = useApi<Wait[]>('/customer-orders' + query({ storeId: store, status: which, q }))
   const [add, setAdd] = useState(false)
   const [drop, setDrop] = useState<Wait | null>(null)
   const { print, paper } = usePrint()
-  const sheet = () => print(<div className="sheet-print"><h1>Customer orders</h1><table><thead><tr><th>Name</th><th>Phone</th><th>Ordered</th><th>Item</th><th className="n">Quantity</th><th className="n">Price</th></tr></thead><tbody>{data!.map((o) => <tr key={o.id}><td>{o.name}</td><td>{o.phone}</td><td>{dateTime(o.orderedAt, zone)}</td><td>{o.description}</td><td className="n">{qty(o.qty)}</td><td className="n">{o.paid ? 'Paid' : money(o.unitPrice)}</td></tr>)}</tbody></table></div>)
+  const sheet = () => print(`Customer orders ${today}`, <div className="sheet-print"><h1>Customer orders</h1><table><thead><tr><th>Name</th><th>Phone</th><th>Ordered</th><th>Item</th><th className="n">Quantity</th><th className="n">Price</th></tr></thead><tbody>{data!.map((o) => <tr key={o.id}><td>{o.name}</td><td>{o.phone}</td><td>{dateTime(o.orderedAt, zone)}</td><td>{o.description}</td><td className="n">{qty(o.qty)}</td><td className="n">{o.paid ? 'Paid' : money(o.unitPrice)}</td></tr>)}</tbody></table></div>)
   return (
     <div className="stack">
       <div className="row wrap"><input className="input" style={{ maxWidth: 320 }} aria-label="Find a customer order" placeholder="Name, phone or item" value={q} onChange={(e) => setQ(e.target.value)} /><Seg label="Show" value={which} onChange={setWhich} options={[['open', 'Waiting'], ['all', 'All']]} /><span className="grow" /><Btn icon={<Printer size={17} />} disabled={!data?.length} onClick={sheet}>Print</Btn><Btn look="primary" icon={<Plus size={17} />} onClick={() => setAdd(true)}>New customer order</Btn></div>

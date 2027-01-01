@@ -59,7 +59,7 @@ public static class AuthEndpoints
         auth.MapPost("/signin", async (SignInBody b, HttpContext ctx, Db db, SignInService signIn) =>
         {
             var name = (b.UserName ?? "").Trim().ToLowerInvariant();
-            var user = await db.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.UserName == name);
+            var user = await db.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.UserName == name && u.RemovedAt == null);
             user = await signIn.Check(user, b.Password ?? "", u => u.PasswordHash, "Password");
             if (user.Role!.PermissionSet().IsSubsetOf(TillOnly))
                 throw new Refuse("auth.tillonly", "Your account is for the till. Sign in there with your PIN.", 403);

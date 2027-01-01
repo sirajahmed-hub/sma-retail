@@ -46,7 +46,7 @@ export function Sell() {
   const trouble = s.readerLive ? readerTrouble(s.reader, s.till!.name) : null
   const left = s.shift ? notAdded(s.feed, new Set(s.cart.lines.flatMap((l) => l.epcs)), Date.now()) : null
   const rfid = !s.readerLive ? 'RFID off' : trouble ? (s.reader!.here ? 'Reader off' : 'No reader') : s.autoTags ? 'RFID on' : 'RFID paused'
-  const printSale = useCallback((x: Sold, copy = false) => print(<Receipt sale={x} store={store} business={s.catalog!.settings.business} copy={copy} />), [print, store, s.catalog])
+  const printSale = useCallback((x: Sold, copy = false) => print(x.receiptNo, <Receipt sale={x} store={store} business={s.catalog!.settings.business} copy={copy} />), [print, store, s.catalog])
 
   // The keys work on one line: the one that was touched, or else the one that changed last.
   const newest = cart.lines.reduce((a, l) => Math.max(a, l.at), 0)

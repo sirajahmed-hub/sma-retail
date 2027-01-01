@@ -4,10 +4,10 @@ import { Field, Seg } from '../lib/ui'
 
 export type StoreRef = { id: string; code: string; name: string; timeZone: string; currency: string; pricesIncludeTax: boolean }
 export type Me = { id: string; userName: string; fullName: string; phone: string; role: string; perms: string[]; kind: string; totpEnabled: boolean; hasPin: boolean; staffCode: string; storeId: string | null; next: 'password' | '2fa' | null; stores: StoreRef[] }
-export type AppState = { setupNeeded: boolean; business: string; demo: boolean; till: { id: string; name: string } | null; tills: number; user: Me | null }
+export type AppState = { setupNeeded: boolean; business: string; till: { id: string; name: string } | null; tills: number; user: Me | null }
 
 type Session = {
-  me: Me; business: string; demo: boolean; stores: StoreRef[]
+  me: Me; business: string; stores: StoreRef[]
   /** The store being looked at, or '' for all of them. */
   store: string; setStore: (id: string) => void
   can: (...any: string[]) => boolean; reload: () => Promise<void>; signOut: () => Promise<void>
@@ -26,7 +26,7 @@ export function SessionProvider({ state, reload, signOut, children }: { state: A
   const zone = chosen?.timeZone ?? 'UTC'
   return (
     <Context.Provider value={{
-      me, business: state.business, demo: state.demo, stores: me.stores, store: me.stores.length === 1 ? me.stores[0].id : store, reload, signOut, zone, today: dateIn(zone), taxInside: chosen?.pricesIncludeTax ?? true,
+      me, business: state.business, stores: me.stores, store: me.stores.length === 1 ? me.stores[0].id : store, reload, signOut, zone, today: dateIn(zone), taxInside: chosen?.pricesIncludeTax ?? true,
       setStore: (id) => { localStorage.setItem('sma-store', id); set(id) }, can: (...any) => any.some((p) => me.perms.includes(p)),
     }}>{children}</Context.Provider>
   )

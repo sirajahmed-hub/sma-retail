@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest'
-import { pageNumbers } from '../src/lib/format'
+import { fileName, pageNumbers } from '../src/lib/format'
+
+it('makes a name that Windows takes for a file', () => {
+  expect(fileName('LHR-1-000314')).toBe('LHR-1-000314')
+  expect(fileName('Statement Ali / Sons: "Gulberg"? 2026-12-30')).toBe('Statement Ali Sons Gulberg 2026-12-30')
+  expect(fileName(' Best Foods Ltd. ')).toBe('Best Foods Ltd')
+  expect(fileName('???')).toBe('')
+})
 
 it('shows the first, the last and the near pages of a long list', () => {
   const shown = (page: number, pages: number) => pageNumbers(page, pages).map((p) => (p === null ? '…' : p + 1)).join(' ')

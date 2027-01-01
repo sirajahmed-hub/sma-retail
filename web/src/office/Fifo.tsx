@@ -5,7 +5,7 @@ import { useLiveApi } from '../lib/live'
 import { best } from '../lib/look'
 import { count, dateTime, day, plural, qty } from '../lib/format'
 import { useSearchParams } from '../lib/nav'
-import { Btn, Empty, itemName, Modal, Notice, SearchBox, Seg, Table, Tag } from '../lib/ui'
+import { Btn, Empty, itemName, Modal, Notice, printPage, SearchBox, Seg, Table, Tag } from '../lib/ui'
 import { useRange, useSession } from './session'
 import { MadeTag } from './Pieces'
 import { flagTag } from './Stock'
@@ -28,7 +28,7 @@ export function Fifo() {
   return (
     <>
       <div className="page-head"><div><h1>Old and new stock</h1><p>First in, first out. What was sold from {day(range.from)} to {day(range.to)}, and what is left now.</p></div>
-        <div className="row no-print"><Btn icon={<Printer size={17} />} disabled={!rows?.length} onClick={() => window.print()}>Print for the staff</Btn>{can('reports') && <a className="btn" href={'/api/reports/fifo' + query({ ...asked, format: 'csv' })} download><Download size={17} />CSV for Excel</a>}</div></div>
+        <div className="row no-print"><Btn icon={<Printer size={17} />} disabled={!rows?.length} onClick={() => printPage(`Old and new stock ${today}`)}>Print for the staff</Btn>{can('reports') && <a className="btn" href={'/api/reports/fifo' + query({ ...asked, format: 'csv' })} download><Download size={17} />CSV for Excel</a>}</div></div>
       {n('front') > 0 && <Notice kind="warn">{`${plural(n('front'), 'lot')} of older stock stayed behind while newer pieces were sold. Bring the older pieces to the front of the shelf.`}</Notice>}
       <div className="filters no-print">{picker}<SearchBox value={q} onChange={setQ} placeholder="Item or SKU" />
         <Seg label="Show" value={show} onChange={(s) => setParams(s ? { show: s } : {}, { replace: true })} options={[['', 'All'], ['front', 'Bring to the front'], ['expired', 'Expired'], ['soon', 'Expires soon'], ['do', 'All three']]} /></div>

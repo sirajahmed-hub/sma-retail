@@ -153,8 +153,8 @@ public class Db(DbContextOptions<Db> options, Versions versions) : DbContext(opt
         b.Entity<Till>().HasIndex(x => new { x.StoreId, x.Number }).IsUnique();
         b.Entity<Till>().HasIndex(x => x.TokenHash);
         b.Entity<Role>().HasIndex(x => x.Name).IsUnique();
-        b.Entity<User>().HasIndex(x => x.UserName).IsUnique();
-        b.Entity<User>().HasIndex(x => x.StaffCode).IsUnique();
+        b.Entity<User>().HasIndex(x => x.UserName).IsUnique().HasFilter("[RemovedAt] IS NULL");
+        b.Entity<User>().HasIndex(x => x.StaffCode).IsUnique().HasFilter("[RemovedAt] IS NULL");
         b.Entity<User>().HasOne(x => x.Role).WithMany().HasForeignKey(x => x.RoleId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Session>().HasIndex(x => x.TokenHash).IsUnique();
         b.Entity<Approval>().HasIndex(x => x.TokenHash).IsUnique();

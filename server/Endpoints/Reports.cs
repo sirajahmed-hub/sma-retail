@@ -71,7 +71,7 @@ public static class ReportEndpoints
                 Today = today, seesReports,
                 // Only until the first sale: what a new shop still has to do.
                 Start = me.Can(Perm.Settings) && !await db.Sales.AnyAsync()
-                    ? new { Products = await db.Products.AnyAsync(), Stock = await db.StockMoves.AnyAsync(), Staff = await db.Users.CountAsync() > 1, Till = await db.Tills.AnyAsync(t => t.TokenHash != null) } : null,
+                    ? new { Products = await db.Products.AnyAsync(), Stock = await db.StockMoves.AnyAsync(), Staff = await db.Users.CountAsync(u => u.RemovedAt == null) > 1, Till = await db.Tills.AnyAsync(t => t.TokenHash != null) } : null,
                 // Someone who may not see sales gets the state of the stock instead.
                 Work = !seesReports && (me.Can(Perm.Stock) || me.Can(Perm.Purchasing)) ? await StockWork(db, me, store, limits) : null,
                 Days = !seesReports ? null : Enumerable.Range(0, 28).Select(i => first.AddDays(i)).Select(d => byDay.TryGetValue(d, out var x)
